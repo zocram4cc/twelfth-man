@@ -25,7 +25,7 @@ did is written to `4cc.log`. To uninstall, delete the three files.
 | `[coach]` | Coach mode is on by default for every team that has a controller. |
 | `[onepad]` | One controller runs both teams. Back+RB or F9 switches team, F8 hides the indicator. |
 | `[audience]` | Crowd file per stadium, with separate keys for rain. |
-| `[cup_final]` | The entrance, trophy and winner scenes of a cup in an exhibition match. `cup=21` is the Champions League set. Works after 90 minutes, extra time and penalties. |
+| `[cup_final]` | Cup-final scenes in an exhibition match, before and after it, each with its own trophy and dressing. Chosen in the game: General Settings gets the rows **Cutscenes : Entrance** and **Cutscenes : Full Time** (Normal, Champions League, Europa League, Super Cup, Copa Libertadores, AFC Champions League). Works after 90 minutes, extra time and penalties. A rematch skips the entrance. The 4CC pack brings its own textures for the Champions League, Europa League and AFC trophies; their shapes are the game's. |
 | `[camera]` | Far stands and pitch are no longer cut off in replays and cutscenes. |
 
 ### Which crowd file the game picks

@@ -6,6 +6,7 @@
 #include <math.h>
 #include <xinput.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,8 +14,10 @@
 
 typedef uint8_t u8;
 typedef uint32_t u32;
+typedef uint16_t u16;
 
 #include "pad_sprite.h"
+#include "settings_layout.h"
 
 static char g_ini[MAX_PATH], g_logPath[MAX_PATH];
 static CRITICAL_SECTION g_lock;
@@ -41,7 +44,8 @@ static void logf(const char* fmt, ...) {
 
 // ---------------------------------------------------------------- settings
 static struct {
-    int farOn, coachOn, onePad, assignPads, audienceOn, cupOn, cupId, trace;
+    int farOn, coachOn, onePad, assignPads, audienceOn, cupOn, trace;
+    int scenes[2];   // cup whose scenes play: 0 at the entrance, 1 after the match; 0 = normal
     float farMin;
     int camOn;       // debug only: bit 0 position, bit 1 target, bit 2 lens, bit 3 log the block
     float cam[7];
@@ -61,7 +65,8 @@ static void loadConfig() {
     g_cfg.iconOpacity = num("onepad", "opacity", 60);
     g_cfg.audienceOn = num("audience", "enabled", 0);
     g_cfg.cupOn = num("cup_final", "enabled", 0);
-    g_cfg.cupId = num("cup_final", "cup", 0);
+    g_cfg.scenes[0] = num("cup_final", "entrance", 0);
+    g_cfg.scenes[1] = num("cup_final", "after", 0);
     g_cfg.trace = num("debug", "trace", 0);
     g_cfg.watch = num("debug", "watch", 0);
     GetPrivateProfileStringA("debug", "do", "", g_cfg.todo, sizeof g_cfg.todo, g_ini);
@@ -72,9 +77,9 @@ static void loadConfig() {
         GetPrivateProfileStringA("debug", keys[i], "0", v, sizeof v, g_ini);
         g_cfg.cam[i] = (float)atof(v);
     }
-    logf("config: far=%d/%d coach=%d assign=%d onepad=%d audience=%d cup=%d/%d trace=%d", g_cfg.farOn,
+    logf("config: far=%d/%d coach=%d assign=%d onepad=%d audience=%d cup=%d/%d/%d trace=%d", g_cfg.farOn,
          (int)g_cfg.farMin, g_cfg.coachOn, g_cfg.assignPads, g_cfg.onePad, g_cfg.audienceOn,
-         g_cfg.cupOn, g_cfg.cupId, g_cfg.trace);
+         g_cfg.cupOn, g_cfg.scenes[0], g_cfg.scenes[1], g_cfg.trace);
 }
 
 static DWORD WINAPI watchConfig(void*) {
@@ -315,27 +320,79 @@ static void* __cdecl audience(u8* out, AudienceIn* in) {
 // ---------------------------------------------------------------- cup final scenes
 static u8* sceneState() { return ((u8 * (__cdecl*)())0x41091d1)(); }
 
+// The cup, its group and its stage as the scene code reads them, replaced for the life of this object
+struct CupSwap {
+    u8 *s, stage;
+    u32 id, group;
+    int cup;
+    CupSwap(u8* state, int c) : s(state), stage(s[0x2c11]), id(*(u32*)(s + 0x2c08)), group(*(u32*)(s + 0x2c0c)), cup(c) {
+        if (cup) set(cup, ((u32(__cdecl*)(u32))0x4063cd6)(cup), 4);  // 4: the final
+    }
+    ~CupSwap() {
+        if (cup) set(id, group, stage);
+    }
+    void set(u32 i, u32 g, u8 st) {
+        *(u32*)(s + 0x2c08) = i;
+        *(u32*)(s + 0x2c0c) = g;
+        s[0x2c11] = st;
+    }
+};
+
+// The game shows a made-up trophy for the South American cups. It also has cuts and scenes with the real
+// Copa Libertadores: the cuts come second in the conditions, the scenes are in no ending's list. A scene
+// is a pair (first cut, number of cuts), so its pair is given to the scene that is listed.
+enum { Libertadores = 25 };
+static u8* g_endTable;       // the table with the endings, read once at start
+static bool g_realTrophy;    // its pairs are exchanged now
+static void(__fastcall* o_readScenes)(u8*, int);
+static void __fastcall readScenes(u8* self, int edx) {
+    o_readScenes(self, edx);
+    const char** names = *(const char***)(self + 0x90);
+    if (*(u32*)(self + 0x94) - (u32)names <= 0x3d * 4 || lstrcmpA(names[0x2c], "END_TROPHY_01_CUPCLUBSOUTH")) return;
+    g_endTable = self;
+    g_realTrophy = false;
+}
+static void realTrophy(bool want) {
+    if (!g_endTable || want == g_realTrophy) return;
+    u32* pairs = *(u32**)(g_endTable + 0x70);
+    if (*(u32*)(g_endTable + 0x74) - (u32)pairs < 0x3d * 4) return;
+    static const int listed[] = {0x2c, 0x3b};
+    for (int made : listed) {  // END_TROPHY_01_ and _02_CUPCLUBSOUTH; _LIBE follows each
+        u32 t = pairs[made];
+        pairs[made] = pairs[made + 1];
+        pairs[made + 1] = t;
+    }
+    g_realTrophy = want;
+    logf("scene table: %s trophy, pairs %08x %08x", want ? "Copa Libertadores" : "own", pairs[0x2c], pairs[0x3b]);
+}
+
 typedef void(__fastcall* Selector)(u8*, int);
 static Selector o_selA, o_selB;
+static int g_sceneCup;  // the cup of the scenes being shown, 0 = the match's own
 static void select(const char* name, Selector orig, u8* self, int edx) {
-    u8* s = sceneState();
-    u32 id = *(u32*)(s + 0x2c08), group = *(u32*)(s + 0x2c0c);
-    u32 before = **(u32**)(self + 4);
-    bool swap = g_cfg.cupOn && g_cfg.cupId > 0;
-    if (swap) {
-        *(u32*)(s + 0x2c08) = g_cfg.cupId;
-        *(u32*)(s + 0x2c0c) = ((u32(__cdecl*)(u32))0x4063cd6)(g_cfg.cupId);
-    }
+    u32 before = **(u32**)(self + 4), part = before >> 16;
+    g_sceneCup = !g_cfg.cupOn ? 0 : part == 1 ? g_cfg.scenes[0] : part == 7 ? g_cfg.scenes[1] : 0;
+    CupSwap swap(sceneState(), g_sceneCup);
+    if (part == 7) realTrophy(g_sceneCup == Libertadores);
     orig(self, edx);
-    if (swap) {
-        *(u32*)(s + 0x2c08) = id;
-        *(u32*)(s + 0x2c0c) = group;
-    }
     u32 after = **(u32**)(self + 4);
     if (after >> 16 == 3) goalScene();
     if (g_cfg.trace || before != after)
-        logf("scene %s: %05x -> %05x (cup %u/%u raw %x%s)", name, before, after, id, group,
-             *(u32*)(s + 0x44), swap ? ", swapped" : "");
+        logf("scene %s: %05x -> %05x (cup %u/%u raw %x%s)", name, before, after, swap.id, swap.group,
+             *(u32*)(swap.s + 0x44), swap.cup ? ", swapped" : "");
+}
+// A scene holds one cut per cup, with that cup's trophy, flags and boards. This lists the conditions
+// that are true now, and the cut is picked with them; it reads the cup again, after select().
+static void(__thiscall* o_conditions)(u8*, u32*, u32, u32, u32);
+static void __fastcall conditions(u8* s, int, u32* out, u32 kind, u32 a, u32 b) {
+    CupSwap swap(s, g_sceneCup);
+    o_conditions(s, out, kind, a, b);
+    if (g_sceneCup == Libertadores && out[1] - out[0] >= 8 && *(u32*)out[0] == 0x212) {
+        ((u32*)out[0])[0] = 0x20d;  // the real one first, the made-up one where there is no other
+        ((u32*)out[0])[1] = 0x212;
+    }
+    if (g_cfg.trace && (kind & 0xff00) == 0x200)
+        logf("scene cut: cup %d, condition %x", g_sceneCup, out[0] == out[1] ? 0 : *(u32*)out[0]);
 }
 static void __fastcall selA(u8* self, int edx) { select("A", o_selA, self, edx); }
 static void __fastcall selB(u8* self, int edx) { select("B", o_selB, self, edx); }
@@ -358,7 +415,7 @@ static u32 __fastcall endScene(u8* self, int edx, u32 a, u32 shootout) {
     u32 winner = shootout & 0xff ? g_plainEnd - 0x70023 : result;
     bool won = winner < 2;
     u32 give = r;
-    if (!r && won && g_cfg.cupOn && g_cfg.cupId > 0) {
+    if (!r && won && g_cfg.cupOn && g_cfg.scenes[1] > 0) {
         give = 0x70001 + ((shootout & 0xff) != 0);
         *(u32*)(self + 0xce8) = winner;  // the game's own guess here depends on who holds a pad
         *(u32*)(self + 0xcf0 + winner * 4) |= 1;  // as the game marks a trophy shown
@@ -377,6 +434,302 @@ static void(__fastcall* o_setRaw)(u8*, int, u32);
 static void __fastcall setRaw(u8* s, int edx, u32 raw) {
     o_setRaw(s, edx, raw);
     logf("cup raw id %x -> %u/%u", raw, *(u32*)(s + 0x2c08), *(u32*)(s + 0x2c0c));
+}
+
+// ---------------------------------------------------------------- the choice in General Settings
+static const struct {
+    const char* name;
+    int cup;  // ids that the game's scene selectors know; their final is used
+} kSets[] = {{"Normal", 0},       {"Champions League", 13},  {"Europa League", 20},
+             {"Super Cup", 21},   {"Copa Libertadores", Libertadores}, {"AFC Champions League", 33}};
+static const struct {
+    const char *key, *label, *help;
+    u32 icon;  // slot in the page's own icon table
+} kRows[] = {{"entrance", "Cutscenes : Entrance", "Choose which competition's final the entrance scenes come from.", 4},
+             {"after", "Cutscenes : Full Time",
+              "Choose which competition's final the scenes after a win come from, with its trophy.", 0}};
+enum { kStockRows = 10, kLayoutPacked = 22141 };
+
+struct Str {  // the game's std::string
+    char buf[16];
+    u32 size, cap, alloc;
+    void set(const char* t) {
+        memset(this, 0, sizeof *this);
+        size = strlen(t);
+        cap = size < 16 ? 15 : size;
+        if (size < 16) memcpy(buf, t, size);
+        else *(const char**)buf = t;
+    }
+};
+struct Help {
+    u32 id;
+    Str text;
+};
+static_assert(sizeof(Help) == 32, "help entry");
+
+static bool g_rowsInLayout;
+static u8* g_page;            // the page being built
+static u8* g_selector[2];     // its two selectors of ours
+static int g_shown[2];
+
+// The page has exactly ten rows in its layout file, so the file is replaced while it is still packed.
+static void(__fastcall* o_unpack)(u8*, int);
+static void __fastcall unpack(u8* file, int edx) {
+    const char* name = *(u32*)(file + 0x28) > 15 ? *(const char**)(file + 0x14) : (const char*)(file + 0x14);
+    if (*(u32*)(file + 0x24) && strstr(name, "general/matchMenuSettingList.bin")) {
+        u8* data = *(u8**)(file + 0x38);
+        static const u8 stock[] = {0xff, 0x10, 0x51, 'W', 'E', 'S', 'Y', 'S', 0x6d, 0x56, 0, 0, 0xb0, 0x80, 0, 0};
+        g_rowsInLayout = g_cfg.cupOn && data && *(u32*)(file + 0x30) == kLayoutPacked &&
+                         !memcmp(data, stock, sizeof stock);
+        if (g_rowsInLayout) memcpy(data, kSettingsLayout, sizeof kSettingsLayout);
+        logf("general settings: layout of %u bytes, rows %s", *(u32*)(file + 0x30), g_rowsInLayout ? "added" : "not added");
+    }
+    o_unpack(file, edx);
+}
+static_assert(sizeof kSettingsLayout <= kLayoutPacked, "layout must fit in the game's buffer");
+
+static u8* part(u8* item, u32 name) {
+    return (*(u8*(__thiscall***)(u8*, u32))(item + 0x64))[1](item + 0x64, *(u32*)name);
+}
+
+static void addRow(u8* page, int i) {
+    g_selector[i] = 0;
+    ((void(__thiscall*)(u8*, int, int, int))0x33be98f)(page, 0, 0, kStockRows + i);
+    u8* item = ((u8 * (__thiscall*)(u8*, int, int))0x33b7d22)(page, 0, kStockRows + i);
+    if (!item) {
+        logf("general settings: row %d is missing", kStockRows + i);
+        return;
+    }
+    if (page[0x62] == 1) ((void(__thiscall*)(u8*, int, int, int))0x33c7a5a)(item, 0, 1, 2);
+    if (u8* label = part(item, 0x24c6f5c)) {
+        Str s;
+        s.set(kRows[i].label);
+        ((void(__thiscall*)(u8*, Str*, int, int))0x33c664f)(label, &s, 0, 0);
+    }
+    (*(void(__thiscall***)(u8*, u32, int))item)[0x12](item, ((u32*)0x24c6f90)[kRows[i].icon], 1);
+    u8* sel = part(item, 0x24c6f60);
+    if (!sel) return;
+    int at = 0, n = 0;
+    for (auto& set : kSets) {
+        ((void(__thiscall*)(u8*, const char*))0x33d6fa0)(sel, set.name);
+        if (set.cup == g_cfg.scenes[i]) at = n;
+        n++;
+    }
+    ((void(__thiscall*)(u8*, int))0x33d6cc5)(sel, at);
+    g_selector[i] = sel;
+    g_shown[i] = at;
+}
+
+static void(__fastcall* o_buildPage)(u8*, int);
+static void __fastcall buildPage(u8* page, int edx) {
+    g_page = page;
+    g_selector[0] = g_selector[1] = 0;
+    o_buildPage(page, edx);
+    g_page = 0;
+}
+
+// The page hands over one help text per row once its own rows are in place.
+static void(__fastcall* o_setHelp)(u8*, int, Help**, int);
+static void __fastcall setHelp(u8* self, int edx, Help** list, int at) {
+    Help all[kStockRows + 2];
+    Help* mine[3] = {all, all + kStockRows + 2, all + kStockRows + 2};
+    if (self == g_page && g_rowsInLayout && list[1] - list[0] == kStockRows) {
+        memcpy(all, list[0], kStockRows * sizeof(Help));
+        for (int i = 0; i < 2; i++) {
+            addRow(self, i);
+            all[kStockRows + i].id = ~0u;
+            all[kStockRows + i].text.set(kRows[i].help);
+        }
+        list = mine;
+    }
+    o_setHelp(self, edx, list, at);
+}
+
+static void(__fastcall* o_applyPage)(u8*, int);
+static void __fastcall applyPage(u8* page, int edx) {
+    o_applyPage(page, edx);
+    if (page[0x80] == 1 || page[0x62] == 1) return;
+    for (int i = 0; i < 2; i++) {
+        if (!g_selector[i]) continue;
+        u32 at = *(u32*)(g_selector[i] + 0x90);
+        if ((int)at == g_shown[i] || at >= sizeof kSets / sizeof *kSets) continue;
+        char v[12];
+        snprintf(v, sizeof v, "%d", kSets[at].cup);
+        g_cfg.scenes[i] = kSets[at].cup;
+        g_shown[i] = at;
+        WritePrivateProfileStringA("cup_final", kRows[i].key, v, g_ini);
+        logf("general settings: %s scenes: %s", kRows[i].key, kSets[at].name);
+    }
+}
+
+// ---------------------------------------------------------------- limits
+// Read once at start: these tables are made before anything can be switched.
+//
+// Tables. The game's database is one big object with fixed room for 40 stadiums, 50 balls, 100 boots and
+// 100 gloves. Stadiums and balls also have a list of (id, region) for the menus; the stadium list packs
+// the id into 6 bits. Only the small functions below touch these tables, so ours stand beside the object.
+struct Kind {
+    const char* name;
+    u32 id;                       // where an entry keeps its id
+    u32 count, sequences, list;   // offsets in the database; list 0 = has none
+};
+static const Kind kKinds[] = {{"stadiums", 4, 0xec294c, 0xec29a0, 0xec29a4},
+                              {"balls", 0, 0xec4ac8, 0xec4b30, 0xec4b34},
+                              {"boots", 0, 0xec8788, 0xec8854, 0},
+                              {"gloves", 0, 0xecb288, 0xecb354, 0}};
+enum { Stadium, Ball, Boots, Gloves, Kinds };
+struct Table {
+    enum { Max = 1000, MaxList = 64000 };
+    u8 entry[Max][0x90];  // the largest of the four kinds
+    u16 sequence[Max];
+    struct { u16 id, region; u32 place; } list[MaxList];
+    u32 listed;
+};
+static struct { u8* db; Table* kind; } g_tables[4];
+
+static Table* tableOf(u8* db, int kind) {
+    for (auto& t : g_tables) {
+        if (!t.db) {
+            t.kind = (Table*)VirtualAlloc(0, Kinds * sizeof(Table), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+            t.db = db;
+        }
+        if (t.db == db) return t.kind + kind;
+    }
+    static bool told;
+    if (!told) logf("limits: more databases than expected");
+    told = true;
+    return g_tables[3].kind + kind;
+}
+static void clearTables(u8* db) { memset(tableOf(db, 0), 0, Kinds * sizeof(Table)); }
+
+template <int K> static u8* __fastcall entryAt(u8* db, int, u32 i) {
+    return tableOf(db, K)->entry[i < Table::Max ? i : 0];
+}
+template <int K> static u32 __fastcall sequenceAt(u8* db, int, u32 i) {
+    return i < *(u32*)(db + kKinds[K].sequences) && i < Table::Max ? tableOf(db, K)->sequence[i] : 0;
+}
+template <int K> static void __fastcall setSequence(u8* db, int, u32 i, u32 id) {
+    if (i < Table::Max) tableOf(db, K)->sequence[i] = id;
+}
+template <int K> static u8* __fastcall findEntry(u8* db, int, u32 id) {
+    Table* t = tableOf(db, K);
+    u32 n = *(u32*)(db + kKinds[K].count);
+    for (u32 i = 0; i < n && i < Table::Max; i++)
+        if (*(u16*)(t->entry[i] + kKinds[K].id) == (id & 0xffff)) return t->entry[i];
+    return 0;
+}
+static void addListed(Table* t, u32 id, u32 region, u32 place) {
+    if (t->listed >= Table::MaxList) return;
+    t->list[t->listed].id = id;
+    t->list[t->listed].region = region;
+    t->list[t->listed++].place = place;
+}
+static void __fastcall addStadium(u8* list, int, u32 id, u32 region, u32 place) {
+    addListed(tableOf(list - kKinds[Stadium].list, Stadium), id, region, place);
+}
+static void __fastcall addBall(u8* list, int, u32 id, u32 region) {
+    Table* t = tableOf(list - kKinds[Ball].list, Ball);
+    addListed(t, id, region, t->listed);
+}
+// out is a std::vector of ids: everything in a region that exists, by place
+template <int K> static void __fastcall listRegion(u8* list, int, u32 region, u32** out) {
+    u8* db = list - kKinds[K].list;
+    Table* t = tableOf(db, K);
+    out[1] = out[0];
+    for (u32 from = 0;;) {
+        u32 next = ~0u;
+        for (u32 i = 0; i < t->listed; i++)
+            if (t->list[i].region == region && t->list[i].place >= from && t->list[i].place < next)
+                next = t->list[i].place;
+        if (next == ~0u) return;
+        for (u32 i = 0; i < t->listed; i++) {
+            u32 id = t->list[i].id;
+            if (t->list[i].region == region && t->list[i].place == next && findEntry<K>(db, 0, id))
+                ((void(__thiscall*)(u32**, u32*))0x33a4014)(out, &id);
+        }
+        from = next + 1;
+    }
+}
+static void(__fastcall *o_clearDb)(u8*, int), (__fastcall *o_resetDb)(u8*, int);
+static void __fastcall clearDb(u8* db, int edx) {
+    o_clearDb(db, edx);
+    clearTables(db);
+}
+static void __fastcall resetDb(u8* db, int edx) {
+    o_resetDb(db, edx);
+    clearTables(db);
+}
+
+// Renderer. Handles keep the slot in 15 bits; the game asks for far fewer slots than that.
+static int(__cdecl* o_startRenderer)(u32*);
+static int __cdecl startRenderer(u32* cfg) {
+    logf("limits: renderer slots were: vertex buffers %u, index buffers %u, %u, %u, textures %u", cfg[2], cfg[3],
+         cfg[4], cfg[5], cfg[6]);
+    for (int i = 2; i <= 6; i++) cfg[i] = 0x7ff0;
+    int r = o_startRenderer(cfg);
+    logf("limits: renderer started with %u slots each: %d", cfg[2], r);
+    return r;
+}
+
+// Meshes. The renderer can use 32-bit indices, the model loader just never asks for them.
+static void(__fastcall* o_makeMesh)(u8*, int, u32*);
+static void __fastcall makeMesh(u8* mesh, int edx, u32* from) {
+    enum { Flags = 1, Vertices, Stride, VertexCount, Indices, IndexCount, Kind };
+    if (from[VertexCount] <= 0xffff || !(from[Flags] & 1)) return o_makeMesh(mesh, edx, from);
+    auto makeBuffer = [](u32 at) { return (u32(__cdecl*)(u32, u32, u32))at; };
+    u32* m = (u32*)(mesh + 0x70);
+    m[0] = from[0];
+    m[1] = from[Flags];
+    m[2] = from[VertexCount];
+    m[3] = from[Kind];
+    m[6] = makeBuffer(0x419cee2)(from[VertexCount] * from[Stride], 0, from[Vertices]);
+    m[7] = makeBuffer(0x419dd43)(from[IndexCount], 1, from[Indices]);
+    if (!m[6] || !m[7]) m[1] &= ~1u;
+    logf("limits: mesh of %u vertices, %u indices: %s", from[VertexCount], from[IndexCount], m[6] && m[7] ? "ok" : "failed");
+}
+
+static void liftLimits() {
+    if (!GetPrivateProfileIntA("limits", "enabled", 0, g_ini)) return;
+    static const u8 idx[] = {0x55, 0x89, 0xe5, 0x8b, 0x45, 0x08};
+    static const u8 find[] = {0x55, 0x89, 0xe5, 0x51, 0x8b, 0x91, 0x4c, 0x29, 0xec, 0x00};
+    static const u8 findB[] = {0x55, 0x89, 0xe5, 0x51, 0x53, 0x66, 0x8b, 0x5d, 0x08};
+    static const u8 add[] = {0x55, 0x89, 0xe5, 0x8b, 0x81, 0x00, 0x05, 0x00, 0x00};
+    static const u8 addB[] = {0x55, 0x89, 0xe5, 0x8b, 0x81, 0x20, 0x12, 0x00, 0x00};
+    static const u8 seh[] = {0x55, 0x89, 0xe5, 0x6a, 0xff};
+    static const u8 db[] = {0x55, 0x89, 0xe5, 0x51, 0x53};
+    static const u8 place[] = {0x83, 0xe1, 0x7f}, noCut[] = {0x83, 0xe1, 0xff};
+    static void* unused;
+    static const struct { u32 at; const u8* want; int n; void* hook; void** orig; } hooks[] = {
+        {0x381e842, idx, 6, (void*)entryAt<Stadium>, &unused},
+        {0x381e862, idx, 6, (void*)sequenceAt<Stadium>, &unused},
+        {0x381e882, idx, 6, (void*)setSequence<Stadium>, &unused},
+        {0x3822b7f, find, 10, (void*)findEntry<Stadium>, &unused},
+        {0x38261df, add, 9, (void*)addStadium, &unused},
+        {0x3826349, seh, 5, (void*)listRegion<Stadium>, &unused},
+        {0x381e8a2, idx, 6, (void*)entryAt<Ball>, &unused},
+        {0x381e8c2, idx, 6, (void*)setSequence<Ball>, &unused},
+        {0x3822c05, findB, 9, (void*)findEntry<Ball>, &unused},
+        {0x383035b, addB, 9, (void*)addBall, &unused},
+        {0x3830808, seh, 5, (void*)listRegion<Ball>, &unused},
+        {0x381e8e2, idx, 6, (void*)entryAt<Boots>, &unused},
+        {0x381e902, idx, 6, (void*)sequenceAt<Boots>, &unused},
+        {0x381e922, idx, 6, (void*)setSequence<Boots>, &unused},
+        {0x381e942, idx, 6, (void*)entryAt<Gloves>, &unused},
+        {0x381e962, idx, 6, (void*)sequenceAt<Gloves>, &unused},
+        {0x381e982, idx, 6, (void*)setSequence<Gloves>, &unused},
+        {0x3820a63, db, 5, (void*)clearDb, (void**)&o_clearDb},
+        {0x3821142, db, 5, (void*)resetDb, (void**)&o_resetDb},
+    };
+    // all or nothing: with half of these, two sets of tables would be in use
+    bool all = matches(0x3848ba4, place, 3, "limits");
+    for (auto& h : hooks) all = matches(h.at, h.want, h.n, "limits") && all;
+    if (all) {
+        for (auto& h : hooks) detour("table", h.at, h.want, h.n, h.hook, h.orig);
+        write(0x3848ba4, noCut, 3);  // the place in a region was cut to 7 bits
+    }
+    static const u8 mesh[] = {0x55, 0x89, 0xe5, 0x56, 0x89, 0xce};
+    detour("renderer slots", 0x419ad97, idx, 6, (void*)startRenderer, (void**)&o_startRenderer);
+    detour("big meshes", 0x3e4e42e, mesh, 6, (void*)makeMesh, (void**)&o_makeMesh);
 }
 
 // ---------------------------------------------------------------- XInput and one pad
@@ -592,6 +945,7 @@ static IDirect3D9* WINAPI direct3DCreate(UINT sdk) {
 
 // ---------------------------------------------------------------- start
 static void install() {
+    liftLimits();
     static const u8 b6[] = {0x55, 0x89, 0xe5, 0x83, 0xec, 0x08};
     static const u8 aud[] = {0x55, 0x89, 0xe5, 0x6a, 0xff};
     static const u8 sA[] = {0x55, 0x89, 0xe5, 0x83, 0xec, 0x2c};
@@ -610,6 +964,15 @@ static void install() {
     detour("audience", 0x40d032f, aud, 5, (void*)audience, (void**)&o_audience);
     detour("scene A", 0x41275a6, sA, 6, (void*)selA, (void**)&o_selA);
     detour("scene B", 0x44389ce, sB, 6, (void*)selB, (void**)&o_selB);
+    static const u8 cond[] = {0x55, 0x89, 0xe5, 0x53, 0x56};
+    static const u8 read[] = {0x55, 0x89, 0xe5, 0x6a, 0xff};
+    detour("scene table", 0x411b4df, read, 5, (void*)readScenes, (void**)&o_readScenes);
+    detour("scene cuts", 0x410942f, cond, 5, (void*)conditions, (void**)&o_conditions);
+    static const u8 apply[] = {0x55, 0x89, 0xe5, 0x83, 0xec, 0x08};
+    if (detour("settings help", 0x33c2313, aud, 5, (void*)setHelp, (void**)&o_setHelp) &&
+        detour("settings apply", 0x32caf60, apply, 6, (void*)applyPage, (void**)&o_applyPage) &&
+        detour("settings page", 0x32cb507, aud, 5, (void*)buildPage, (void**)&o_buildPage))
+        detour("settings layout", 0x380e969, aud, 5, (void*)unpack, (void**)&o_unpack);
     detour("cup id", 0x4107a92, wr, 6, (void*)setCup, (void**)&o_setCup);
     detour("cup raw", 0x4108003, wr, 6, (void*)setRaw, (void**)&o_setRaw);
     if (void** slot = importSlot("d3d9.dll", "Direct3DCreate9"))

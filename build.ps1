@@ -13,7 +13,7 @@ try {
         }
         $env:PATH = "$msys;$env:PATH"
     }
-    & $gcc '-std=c++17' '-O2' '-Wall' '-mstackrealign' '-shared' '-static' '-s' `
+    & $gcc '-std=c++17' '-O2' '-fno-exceptions' '-Wall' '-mstackrealign' '-shared' '-static' '-s' `
         '-o' 'xinput1_3.dll' 'pes17_4cc.cpp' 'xinput1_3.def' '-Wl,--enable-stdcall-fixup'
     if ($LASTEXITCODE -ne 0) { throw "$gcc failed with exit code $LASTEXITCODE" }
 }
