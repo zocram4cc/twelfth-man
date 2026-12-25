@@ -276,10 +276,13 @@ static void* __cdecl audience(u8* out, AudienceIn* in) {
     logf("audience: stadium %u weather %u season %u crowd %u -> %s", in->stadium, in->weather,
          in->season, in->crowd, path);
     if (!g_cfg.audienceOn) return r;
-    char key[16], name[64], full[MAX_PATH];
-    wsprintfA(key, "st%03u", in->stadium);
+    // The rain folder only has audi_normal.xml, so rain needs its own keys.
+    char key[24], name[64], full[MAX_PATH];
+    const char* rain = strstr(path, "/rain/") ? "_rain" : "";
+    wsprintfA(key, "st%03u%s", in->stadium, rain);
     GetPrivateProfileStringA("audience", key, "", name, sizeof name, g_ini);
-    if (!name[0]) GetPrivateProfileStringA("audience", "default", "", name, sizeof name, g_ini);
+    wsprintfA(key, "default%s", rain);
+    if (!name[0]) GetPrivateProfileStringA("audience", key, "", name, sizeof name, g_ini);
     const char* slash = strrchr(path, '/');
     if (!name[0] || !slash) return r;
     int n = snprintf(full, sizeof full, "%.*s%s", (int)(slash - path + 1), path, name);
