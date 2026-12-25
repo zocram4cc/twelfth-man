@@ -1,0 +1,39 @@
+# PES 2017 4CC DLL
+
+One DLL and two small tools for PES 2017 (version 1.0.9.2 / 1.0.9.3).
+
+## Install
+
+1. Run `build.sh` (needs `i686-w64-mingw32-g++`).
+2. Copy `xinput1_3.dll` and `4cc.ini` next to `PES2017.exe`.
+
+The game loads the DLL by itself. Saved changes to `4cc.ini` apply while the game runs. What the DLL
+did is written to `4cc.log`. To uninstall, delete the three files.
+
+## What `4cc.ini` switches on
+
+| Section | What it does |
+|---|---|
+| `[coach]` | Coach mode is on by default for every team that has a controller. |
+| `[onepad]` | One controller runs both teams. Back+RB or F9 switches team, F8 hides the indicator. |
+| `[audience]` | Crowd file per stadium, with separate keys for rain. |
+| `[cup_final]` | The entrance, trophy and winner scenes of a cup in an exhibition match. `cup=21` is the Champions League set. Works after 90 minutes, extra time and penalties. |
+| `[camera]` | Far stands and pitch are no longer cut off in replays and cutscenes. |
+
+### Which crowd file the game picks
+
+`common/bg/model/bg/audi/<folder>/<file>`: in the rain always `rain/audi_normal.xml`. Otherwise the
+folder is the season (`summer` or `winter`) and the file `audi_normal.xml`, or `audi_liberta.xml` /
+`audi_saudiarabia.xml` for matches of those competitions. `[audience]` replaces the file name.
+
+A new crowd file can use the models of another folder with full paths, for example
+`model/bg/audi/rain/model/r01.model`.
+
+## `tools/stadium_slots.py`: more stadiums
+
+Adds stadiums to the four files that list them. The game has room for 40, with ids up to 63.
+
+## `tools/gani.py`: cutscene animations
+
+Turns a `.gani` file into JSON and back. Edited files go into a download cpk under their original
+path, `common/demo/anime/FoxAnim/FixDemo/Animations/`.
