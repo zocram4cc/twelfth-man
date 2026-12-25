@@ -4,11 +4,19 @@ One DLL and a few small tools for PES 2017 (version 1.0.9.2 / 1.0.9.3).
 
 ## Install
 
-1. Run `build.sh` (needs `i686-w64-mingw32-g++`).
-2. Copy `xinput1_3.dll` and `4cc.ini` next to `PES2017.exe`.
+1. Download `xinput1_3.dll` and `4cc.ini` from the
+   [latest release](https://github.com/zocram4cc/pes17-4cc/releases/latest).
+2. Copy both next to `PES2017.exe`.
 
 The game loads the DLL by itself. Saved changes to `4cc.ini` apply while the game runs. What the DLL
 did is written to `4cc.log`. To uninstall, delete the three files.
+
+## Build it yourself
+
+- Linux: run `./build.sh`. It needs `i686-w64-mingw32-g++`.
+- Windows: install [MSYS2](https://www.msys2.org), run `pacman -S mingw-w64-i686-gcc` in its shell,
+  then run `powershell -ExecutionPolicy Bypass -File build.ps1` in this folder. Any other 32-bit
+  MinGW-w64 g++ on `PATH` works too. Visual C++ does not.
 
 ## What `4cc.ini` switches on
 
