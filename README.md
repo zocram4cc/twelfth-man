@@ -1,148 +1,203 @@
 # Twelfth Man
 
-A DLL and a few small tools for PES 2017 at the 4chan Cup (version 1.0.9.2 / 1.0.9.3).
+Twelfth Man extends PES 2017 for the 4chan Cup. It can turn coach mode on by default, let one controller
+run both teams, play cup-final cutscenes in exhibition matches, and make room for more and larger
+stadiums. It is a DLL that the game loads by itself, plus a few Python tools for people who make mods.
+
+It is made for versions 1.0.9.2 and 1.0.9.3 of the game. So far it has been tested only on Linux, under
+Wine, and not on Windows.
 
 ## Install
 
 1. Download `xinput1_3.dll` and `4cc.ini` from the
    [latest release](https://github.com/zocram4cc/twelfth-man/releases/latest).
-2. Copy both next to `PES2017.exe`.
+2. Copy both into the folder that holds `PES2017.exe`.
+3. Open `4cc.ini` in a text editor and set `enabled=1` under each feature you want. They all start
+   switched off.
 
-The game loads the DLL by itself. Saved changes to `4cc.ini` apply while the game runs. What the DLL
-did is written to `4cc.log`. To uninstall, delete the three files.
+Changes you save in `4cc.ini` apply while the game runs. The exceptions are `[limits]` and `[main]`, which
+switches the whole DLL on or off: they are read when the game starts. If a feature does not work, look in
+`4cc.log`, which the DLL writes to the same folder.
 
-## Build it yourself
+To uninstall, delete `xinput1_3.dll`, `4cc.ini` and `4cc.log`. If you also used the
+[memory patch](#use-more-memory), undo it with `off`.
 
-- Linux: run `./build.sh`. It needs `i686-w64-mingw32-g++`.
-- Windows: install [MSYS2](https://www.msys2.org), run `pacman -S mingw-w64-i686-gcc` in its shell,
-  then run `powershell -ExecutionPolicy Bypass -File build.ps1` in this folder. Any other 32-bit
-  MinGW-w64 g++ on `PATH` works too. Visual C++ does not.
+## Features
 
-## What `4cc.ini` switches on
-
-| Section | What it does |
+| Section in `4cc.ini` | What it does |
 |---|---|
-| `[coach]` | Coach mode is on by default for every team that has a controller. |
-| `[onepad]` | One controller runs both teams. Back+RB or F9 switches team, F8 hides the indicator. |
-| `[audience]` | Crowd file per stadium, with separate keys for rain. |
-| `[cup_final]` | Cup-final scenes in an exhibition match, before and after it, each with its own trophy and dressing. Chosen in the game: General Settings gets the rows **Cutscenes : Entrance** and **Cutscenes : Full Time** (Normal, Champions League, Europa League, Super Cup, Copa Libertadores, AFC Champions League). Works after 90 minutes, extra time and penalties. A rematch skips the entrance. The 4CC pack brings its own textures for the Champions League, Europa League and AFC trophies; their shapes are the game's. |
-| `[camera]` | Far stands and pitch are no longer cut off in replays and cutscenes. |
-| `[limits]` | More and larger stadiums and models, see [Limits](#limits). |
+| `[coach]` | Turns coach mode on by default for every team that has a controller, in offline matches. With `assign_pads=1`, controller 1 gets the home team and controller 2 the away team. |
+| `[onepad]` | Lets one controller run both teams, as long as it is the only one connected. Back+RB or F9 switches team. A small icon shows which team you have, and F8 hides it. |
+| `[cup_final]` | Plays cup-final cutscenes in exhibition matches, see [Cup-final cutscenes](#cup-final-cutscenes). |
+| `[camera]` | Stops distant stands and pitch from being cut off in replays and cutscenes. |
+| `[audience]` | Chooses the crowd for each stadium, see [Crowds](#crowds). |
+| `[limits]` | Allows more and larger stadiums and models, see [Limits](#limits). |
 
-### Which crowd file the game picks
+### Cup-final cutscenes
 
-`common/bg/model/bg/audi/<folder>/<file>`: in the rain always `rain/audi_normal.xml`. Otherwise the
-folder is the season (`summer` or `winter`) and the file `audi_normal.xml`, or `audi_liberta.xml` /
-`audi_saudiarabia.xml` for matches of those competitions. `[audience]` replaces the file name.
+With `[cup_final]` on, General Settings before a match has two more rows, **Cutscenes : Entrance** and
+**Cutscenes : Full Time**. Normal leaves the match as it is. Champions League, Europa League, Super Cup,
+Copa Libertadores and AFC Champions League play the scenes of that cup's final, with its own trophy. A
+rematch skips the entrance, so start a new match to see it.
 
-A new crowd file can use the models of another folder with full paths, for example
-`model/bg/audi/rain/model/r01.model`.
+## The tools
 
-### Inside the crowd files
+The tools are in the `tools` folder of this repository, not in the release, and need Python 3. Run one
+without arguments to see all its commands. None of them opens the game's `.cpk` archives, so you need
+another program to take files out and put them back.
 
-`audi_normal.xml` (who sits there, one per season) has a `<config>` with `<model path material>` lines,
-in the game's files one chair and eight people, and one `<skeleton path>`. Paths starting with `./` are
-relative to the file. The game's reader also knows elements that none of its files use. They are read from
-the code and not tried in the game:
+### Add stadiums
 
-| Element | Attributes |
-|---|---|
-| `<animation>`, `<transition>` | `type`, `path`, and `id` for the second |
-| `<prerender>` with `<info>` | `kind` (number of variations), `set`, `delay_anime`, `delay_frame` |
-| `<anime_variation>`, `<prerender_variation>`, `<prerender_mask>` | `no`, `value`; lines with `no` not below `kind` are ignored |
-| `<model_list>` | `no`, `index`, `value` |
-| `<set>` | `no`, `index`, `start_slot`, `num` |
+1. Extract the four files that list the stadiums into one folder, uncompressed. Run
+   `python tools/stadium_slots.py` to see their names. Take them from the newest `.cpk` in the game's
+   `download` folder that has them.
+2. Run `python tools/stadium_slots.py list FOLDER` to see which ids are in use, then add the stadium under
+   a free one: `python tools/stadium_slots.py add FOLDER 61 "Stadium name"`.
+3. Put the four files back into that `.cpk`, and add the stadium's own files in folders named after the
+   id, such as `st061`.
 
-These lists grow as needed; the reader has no fixed maximum for them.
+If a listed stadium has no files, its match loads forever. More than 40 stadiums, or an id above 63,
+also need `[limits]`.
 
-`audi/area/stNNN/audi_area.xml` (where they sit, one per stadium) has an `<audience>` with
-`<audience path="./data/audiarea.bin"/>` and `<texture type path>` lines: `audi_illumination`, `audi_ambient`,
-`audi_shade`, `audi_lightdir`, `audi_seat`, `audi_choreography1` and `2`, `audi_choreography_mask1` to `3`.
-`%env%` in a path becomes the folder for the time and weather, such as `df` or `nf`. Without the
-`<audience path>` line there is no crowd.
+### Use more memory
 
-`audiarea.bin` (little endian, offsets from the start of the file):
+The game can use only 2 GB of memory, which very large textures can fill. This command lets it use up to
+4 GB on 64-bit Windows:
 
-| Where | What |
-|---|---|
-| 0 | two u32, mostly 1 and 1; meaning unknown |
-| 8 | 12 u32: offsets of the parts of the stadium, 0 for an empty one |
-| part + 2 | u8: number of blocks, so at most 255 (20 in the game's files) |
-| part + 4 | u32 per block: its offset |
-| block | 6 floats: a box around it (lowest, then highest corner) |
-| block + 0x18 | u32: number of seating areas |
-| block + 0x1c | the areas, 96 bytes each |
+    python tools/large_address.py PES2017.exe on
 
-The parts are the four sides with three tiers each, from the pitch outwards: 0 to 2 at +z, 3 to 5 at -z,
-6 to 8 at -x, 9 to 11 at +x. An area has a u32 (its number in the block), three floats between 0 and 1
-(meaning unknown), 4 corners (3 floats each) and 4 texture positions (2 floats each).
+It changes the exe itself, so make a copy first. `off` in place of `on` undoes the change.
 
-The largest file in the game and the 4CC pack has 878 areas. 17,560 in one stadium worked, without
-the DLL having to change anything.
+### Change cutscenes
 
-## `tools/stadium_slots.py`: more stadiums
+`cutscenes.py` turns the tables that say which cutscene plays when into JSON and back:
 
-Adds stadiums to the four files that list them. The game has room for 40, with ids up to 63;
-`[limits]` in `4cc.ini` makes that 255 with ids up to 255. A stadium that is listed but has no files
-makes the match load forever, with or without this DLL.
+    python tools/cutscenes.py export table_end.bin table_end.json
+    python tools/cutscenes.py import table_end.bin table_end.json new.bin
+
+There are ten tables, all in `Data/dt12_win.cpk` under `common/demo/fixdemo/`, such as
+`end/table_end.bin` for the end of a match. An edited table has to replace the original in that archive,
+because the game reads the `download` folder too late for it. The codes that `4cc.log` shows for
+cutscenes, such as `70015`, are the ones in the tables. The tool also unpacks and packs the `.fdc` files
+that a scene is made of.
+
+`gani.py` does the same for the animations, which are `.gani` files. Edited ones go into a `.cpk` in the
+`download` folder under their original path, `common/demo/anime/FoxAnim/FixDemo/Animations/`.
 
 ## Limits
 
-`[limits] enabled=1` in `4cc.ini` lifts the ones marked DLL. It is read when the game starts. Everything
-here was tested in the game under Wine on Linux; **nothing was tested on Windows**.
+`[limits]` raises these:
 
-| | Without | With | Lifted by |
+| | Without | With | Most tested |
 |---|---|---|---|
-| Stadiums | 40 | 255 (225 tested) | DLL |
-| Stadium id | 63 | 255: the menu passes it on as one byte | DLL |
-| Vertices in one mesh, stadium or player | 65,536 | 1,061,220 tested in a stadium, 66,072 on a player | DLL |
-| Meshes in a match, stadium and players together | 1,152 | 32,752 (1,465 tested; without the DLL the same match shows players and pitch as giant shards) | DLL |
-| Vertex buffers, index buffers, textures | 2,048 each | 32,752 each (not filled beyond 2,048 in a test) | DLL |
-| Memory | 2 GB | 4 GB on 64-bit Windows | `tools/large_address.py` |
+| Stadiums | 40 | 255 | 225 |
+| Highest stadium id | 63 | 255 | 255 |
+| Vertices in one mesh | 65,536 | no limit found | 1,061,220 in a stadium, 66,072 on a player |
+| Meshes in a match, stadium and players together | 1,152 | 32,752 | 1,465 |
+| Vertex buffers, index buffers and textures | 2,048 of each | 32,752 of each | not tested above 2,048 |
 
-A mesh with more than 65,536 vertices needs 32-bit indices in the `.model` file: index type 2 in its face
-record in place of type 1.
+A mesh with more than 65,536 vertices needs 32-bit indices in its `.model` file. Its face record then has
+index type 2 in place of 1.
 
-Sizes that work:
+These sizes were tried in the game. For the memory patch, see [Use more memory](#use-more-memory).
 
-| | Works | Fails |
+| | Worked | Failed |
 |---|---|---|
-| Texture | 8192x8192; 16384x16384 with the memory patch | 16384x16384 without the patch: magenta |
-| Textures of one stadium | 1 GB; 1.9 GB with the memory patch | 1.9 GB without the patch, when textures count against the 2 GB as they do on Windows: crash |
-| Stadium model file | 328 MB with 7.6 million triangles | |
+| One texture | 8192x8192, or 16384x16384 with the memory patch | 16384x16384 without the patch: shown in magenta |
+| All textures of a stadium | 1 GB, or 1.9 GB with the memory patch | 1.9 GB without the patch: crash |
+| Stadium model file | 328 MB, 7.6 million triangles | |
 | Meshes in one stadium model | 1,089 | 2,089: crash, cause unknown |
-| Bones in one mesh of a player | 64 | 72 and more: the game freezes or closes; split the mesh |
-| Archive (`.cpk`) | 5.2 GB, with a file behind the first 5 GB | |
+| Bones in one player mesh | 64 | 72 or more: the game freezes or closes, so split the mesh |
+| `.cpk` archive | 5.2 GB | |
 
-`tools/large_address.py PES2017.exe on` lets the game use more than 2 GB. It changes one bit in the file
-header, which Windows reads before any DLL is loaded, so `4cc.ini` cannot do it. `off` puts it back.
-Keep a copy of the exe.
+The texture totals were measured with Wine set to count textures against the game's 2 GB, as Windows
+probably does. With Wine's normal setting, 1.9 GB also loaded without the patch.
 
-An archive must not contain a file named `/placeholder`: the game then ignores the whole archive.
+The game ignores a whole `.cpk` if it contains a file named `/placeholder`.
 
-For comparison, the largest things in the 4CC pack: a player with 483,711 vertices, a player mesh with
-65,307 vertices and one with 63 bones, a player model of 22 MB with 314,960 vertices.
+The far limit of the camera decides how much of a distant stadium is drawn, and `min_far` under `[camera]`
+sets it. With `min_far=2000`, a sign 1,000 m away was visible and one at 2,000 m was not. With
+`min_far=20000`, signs were visible up to 5,000 m, but not at 8,000 m. Lower detail levels in a stadium
+model were never used, at any distance tried up to 1,900 m.
 
-### Distance and detail
+The game has room for 21,097 players and 653 teams, and `[limits]` does not change that.
 
-Only the far limit of the camera cuts off parts of a stadium. `[camera] min_far` sets it: with 2000, signs
-at 1,000 m were visible and one at 2,000 m was not; with 20000, signs up to 5,000 m were visible and one
-at 8,000 m was not. A stadium mesh can have several detail levels in the file, but the game drew
-the first one at every distance tried, up to 1,900 m.
+## Crowds
 
-### Fixed numbers the DLL leaves alone
+Two files make up a crowd. One says who sits in the stands, the other where the seats are.
 
-The game has room for 21,097 players and 653 teams. Both numbers are compiled into more than 60 places
-each, so they stay as they are.
+### Who sits there
 
-## `tools/cutscenes.py`: which cutscene plays when
+The first file is `common/bg/model/bg/audi/<folder>/<file>`:
 
-Turns the event tables (`common/demo/fixdemo/end/table_end.bin` and the other nine) into JSON and
-back: which scenes a match event plays, and which files each scene uses. Also unpacks and packs the
-`.fdc` scene files. The codes in `4cc.log`, such as `70015`, are the event codes in the table.
-An edited table must replace the one in `Data/dt12_win.cpk`; a download cpk is read too late.
+- In the rain it is always `rain/audi_normal.xml`.
+- Otherwise the folder is `summer` or `winter`, and the file is `audi_normal.xml`. Two competitions have
+  their own, `audi_liberta.xml` and `audi_saudiarabia.xml`.
 
-## `tools/gani.py`: cutscene animations
+`[audience]` puts another file name in its place, for one stadium or for all the others. The folder stays
+the same, so rain has settings of its own:
 
-Turns a `.gani` file into JSON and back. Edited files go into a download cpk under their original
-path, `common/demo/anime/FoxAnim/FixDemo/Animations/`.
+    [audience]
+    enabled=1
+    st016=audi_liberta.xml
+    st016_rain=my_crowd.xml
+    default=audi_liberta.xml
+    default_rain=my_crowd.xml
+
+Inside the file, a `<config>` element holds one `<skeleton path>` line and a `<model path material>` line
+for each model. The game's own files have one chair and eight people. A path that starts with `./` is
+relative to the file, and a full path such as `model/bg/audi/rain/model/r01.model` can use a model from
+another folder.
+
+The game can also read the elements below, which none of its own files use. They come from reading its
+code and have not been tried. There is no fixed limit on how many a file can have.
+
+| Element | Attributes |
+|---|---|
+| `<animation>` | `type`, `path` |
+| `<transition>` | `type`, `path`, `id` |
+| `<prerender>` with `<info>` | `kind` (number of variations), `set`, `delay_anime`, `delay_frame` |
+| `<anime_variation>`, `<prerender_variation>`, `<prerender_mask>` | `no` (must be below `kind`), `value` |
+| `<model_list>` | `no`, `index`, `value` |
+| `<set>` | `no`, `index`, `start_slot`, `num` |
+
+### Where the seats are
+
+Each stadium has a file `common/bg/model/bg/audi/area/stNNN/audi_area.xml`. Its `<audience>` element holds:
+
+- `<audience path="./data/audiarea.bin"/>`, the file with the seats. Leaving it out probably means no
+  crowd, which has not been tried.
+- `<texture type path>` lines for `audi_illumination`, `audi_ambient`, `audi_shade`, `audi_lightdir`,
+  `audi_seat`, `audi_choreography1` and `2`, and `audi_choreography_mask1` to `3`. In a path, `%env%`
+  stands for the folder for the time of day and weather, such as `df` or `nf`.
+
+`audiarea.bin` is little endian, and its offsets count from the start of the file:
+
+| Where | What |
+|---|---|
+| 0 | two u32, unknown, mostly 1 |
+| 8 | 12 u32: offset of each part of the stadium, 0 if empty |
+| part + 2 | u8: number of blocks |
+| part + 4 | u32 for each block: its offset |
+| block | 6 floats: lowest and highest corner of a box around it |
+| block + 0x18 | u32: number of seating areas |
+| block + 0x1c | the seating areas, 96 bytes each |
+
+The 12 parts are three tiers on each side of the pitch, counted outwards: 0 to 2 at +z, 3 to 5 at -z, 6 to
+8 at -x and 9 to 11 at +x.
+
+A seating area consists of:
+
+- a u32, its number in the block
+- three floats of unknown meaning
+- four corners, three floats each
+- four texture positions, two floats each
+
+The largest file in the game and the 4CC pack has 878 areas, and a test with 17,560 worked.
+
+## Build the DLL
+
+- **Linux:** install the 32-bit MinGW-w64 compiler, `i686-w64-mingw32-g++`, and run `./build.sh`.
+- **Windows:** install [MSYS2](https://www.msys2.org) and run `pacman -S mingw-w64-i686-gcc` in its shell.
+  Then run `powershell -ExecutionPolicy Bypass -File build.ps1` in this folder. Any other 32-bit MinGW-w64
+  g++ on your `PATH` works too, but Visual C++ does not.
