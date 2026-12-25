@@ -162,18 +162,21 @@ static u8* matchState() {
     u8* root = *(u8**)0x25a9e68;
     return root ? *(u8**)(root + 0x124) : 0;
 }
-// The match state is published every frame from its owner, which keeps the real clock at +0x1f94.
+// Every frame the clock state (+0 period, +8 clock) is copied out of a rolling history. While a
+// jump is asked for, each copy that carries the running clock gets the wanted time instead, until
+// the game itself moves on to the next period.
 static float g_clockTo;
-static void(__fastcall* o_publish)(u8*, int, u32);
-static void __fastcall publish(u8* owner, int edx, u32 a) {
-    float& clock = *(float*)(owner + 0x1f94);
-    u8* m = matchState();
-    if (g_clockTo > 0 && m && clock > 600 && fabsf(clock - *(float*)(m + 0x1170)) < 120) {
-        logf("debug: clock %d to %d", (int)clock, (int)g_clockTo);
-        clock = g_clockTo;
+static u32 g_clockPeriod;
+static void(__fastcall* o_copyClock)(u8*, int, u8*);
+static void __fastcall copyClock(u8* to, int edx, u8* from) {
+    o_copyClock(to, edx, from);
+    if (g_clockTo <= 0) return;
+    if (*(u32*)to > g_clockPeriod) {
+        logf("debug: clock jump done, period %u", *(u32*)to);
         g_clockTo = 0;
+    } else if (*(u32*)to == g_clockPeriod && *(float*)(to + 8) > 0) {
+        *(float*)(to + 8) = g_clockTo;
     }
-    o_publish(owner, edx, a);
 }
 static void debugMatch() {
     static char done[32];
@@ -203,7 +206,8 @@ static void debugMatch() {
     u32 slice = period <= 1 ? third : period <= 3 ? 3 + third : period <= 5 ? 6 : 7;
     logf("debug: %s at minute %d, period %u", act + 1, minute, period);
     if (!strcmp(act, ":end_period")) {
-        g_clockTo = length * 3600.f - 60;
+        g_clockPeriod = period;
+        g_clockTo = length * 3600.f + 60;
     } else if (g_teamStats && (!strcmp(act, ":goal_home") || !strcmp(act, ":goal_away"))) {
         // Slices: six of 15 minutes, then the halves of extra time.
         ((void(__thiscall*)(u8*, u32))0x2f7c89b)(g_teamStats + (act[6] == 'a') * 0x28e30, slice);
@@ -572,8 +576,8 @@ static void install() {
     static const u8 end[] = {0x55, 0x89, 0xe5, 0x6a, 0xff};
     static const u8 stats[] = {0x8d, 0x81, 0xfc, 0x17, 0x03, 0x00};
     detour("end scene", 0x2c7e144, end, 5, (void*)endScene, (void**)&o_endScene);
-    static const u8 pub[] = {0x55, 0x89, 0xe5, 0x83, 0xec, 0x24};
-    detour("match clock", 0x2c02e47, pub, 6, (void*)publish, (void**)&o_publish);
+    static const u8 copy[] = {0x55, 0x89, 0xe5, 0x51, 0x53};
+    detour("match clock", 0x2c264b2, copy, 5, (void*)copyClock, (void**)&o_copyClock);
     recall("shootout winner", 0x2c983d2, 0x2c7e144, (void*)shootoutEnd);
     detour("team stats", 0x30863e5, stats, 6, (void*)teamStats, (void**)&o_teamStats);
     recall("camera", 0x40ceb9b, 0x3d04ba0, (void*)setFar);
