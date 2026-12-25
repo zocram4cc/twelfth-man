@@ -1,11 +1,11 @@
-# PES 2017 4CC DLL
+# Twelfth Man
 
-One DLL and a few small tools for PES 2017 (version 1.0.9.2 / 1.0.9.3).
+A DLL and a few small tools for PES 2017 at the 4chan Cup (version 1.0.9.2 / 1.0.9.3).
 
 ## Install
 
 1. Download `xinput1_3.dll` and `4cc.ini` from the
-   [latest release](https://github.com/zocram4cc/pes17-4cc/releases/latest).
+   [latest release](https://github.com/zocram4cc/twelfth-man/releases/latest).
 2. Copy both next to `PES2017.exe`.
 
 The game loads the DLL by itself. Saved changes to `4cc.ini` apply while the game runs. What the DLL
@@ -27,6 +27,7 @@ did is written to `4cc.log`. To uninstall, delete the three files.
 | `[audience]` | Crowd file per stadium, with separate keys for rain. |
 | `[cup_final]` | Cup-final scenes in an exhibition match, before and after it, each with its own trophy and dressing. Chosen in the game: General Settings gets the rows **Cutscenes : Entrance** and **Cutscenes : Full Time** (Normal, Champions League, Europa League, Super Cup, Copa Libertadores, AFC Champions League). Works after 90 minutes, extra time and penalties. A rematch skips the entrance. The 4CC pack brings its own textures for the Champions League, Europa League and AFC trophies; their shapes are the game's. |
 | `[camera]` | Far stands and pitch are no longer cut off in replays and cutscenes. |
+| `[limits]` | More and larger stadiums and models, see [Limits](#limits). |
 
 ### Which crowd file the game picks
 
@@ -37,10 +38,93 @@ folder is the season (`summer` or `winter`) and the file `audi_normal.xml`, or `
 A new crowd file can use the models of another folder with full paths, for example
 `model/bg/audi/rain/model/r01.model`.
 
+### Inside the crowd files
+
+`audi_normal.xml` (who sits there, one per season) has a `<config>` with `<model path material>` lines,
+in the game's files one chair and eight people, and one `<skeleton path>`. Paths starting with `./` are
+relative to the file. The game's reader also knows elements that none of its files use. They are read from
+the code and not tried in the game:
+
+| Element | Attributes |
+|---|---|
+| `<animation>`, `<transition>` | `type`, `path`, and `id` for the second |
+| `<prerender>` with `<info>` | `kind` (number of variations), `set`, `delay_anime`, `delay_frame` |
+| `<anime_variation>`, `<prerender_variation>`, `<prerender_mask>` | `no`, `value`; lines with `no` not below `kind` are ignored |
+| `<model_list>` | `no`, `index`, `value` |
+| `<set>` | `no`, `index`, `start_slot`, `num` |
+
+These lists grow as needed; the reader has no fixed maximum for them.
+
+`audi/area/stNNN/audi_area.xml` (where they sit, one per stadium) has an `<audience>` with
+`<audience path="./data/audiarea.bin"/>` and `<texture type path>` lines: `audi_illumination`, `audi_ambient`,
+`audi_shade`, `audi_lightdir`, `audi_seat`, `audi_choreography1` and `2`, `audi_choreography_mask1` to `3`.
+`%env%` in a path becomes the folder for the time and weather, such as `df` or `nf`. Without the
+`<audience path>` line there is no crowd.
+
+`audiarea.bin` (little endian, offsets from the start of the file):
+
+| Where | What |
+|---|---|
+| 0 | two u32, both 1 |
+| 8 | 12 u32: offsets of the parts of the stadium, 0 for an empty one |
+| part + 2 | u8: number of blocks, so at most 255 |
+| part + 4 | u32 per block: its offset |
+| block | 6 floats: a box around it (lowest, then highest corner) |
+| block + 0x18 | u32: number of seating areas |
+| block + 0x1c | 4 values, meaning unknown |
+| block + 0x2c | the areas, 96 bytes each: 4 corners (3 floats each), 4 texture positions (2 floats each), 4 values of unknown meaning |
+
+The largest file in the game and the 4CC pack has 878 areas. 17,560 in one stadium worked.
+
 ## `tools/stadium_slots.py`: more stadiums
 
-Adds stadiums to the four files that list them. The game has room for 40, with ids up to 63.
-Size was not a limit in testing: a stadium with 490 MB of textures loaded (under Wine).
+Adds stadiums to the four files that list them. The game has room for 40, with ids up to 63;
+`[limits]` in `4cc.ini` makes that 255 with ids up to 255. A stadium that is listed but has no files
+makes the match load forever, with or without this DLL.
+
+## Limits
+
+`[limits] enabled=1` in `4cc.ini` lifts the ones marked DLL. It is read when the game starts. Everything
+here was tested in the game under Wine on Linux; **nothing was tested on Windows**.
+
+| | Without | With | Lifted by |
+|---|---|---|---|
+| Stadiums | 40 | 255 (225 tested) | DLL |
+| Stadium id | 63 | 255: the menu passes it on as one byte | DLL |
+| Vertices in one mesh, stadium or player | 65,536 | 1,061,220 tested in a stadium, 66,072 on a player | DLL |
+| Meshes in a match, stadium and players together | 1,152 | 32,752 (1,465 tested; without the DLL the same match shows players and pitch as giant shards) | DLL |
+| Vertex buffers, index buffers, textures | 2,048 each | 32,752 each (not filled beyond 2,048 in a test) | DLL |
+| Memory | 2 GB | 4 GB on 64-bit Windows | `tools/large_address.py` |
+
+A mesh with more than 65,536 vertices needs 32-bit indices in the `.model` file: index type 2 in its face
+record in place of type 1.
+
+Sizes that work:
+
+| | Works | Fails |
+|---|---|---|
+| Texture | 8192x8192; 16384x16384 with the memory patch | 16384x16384 without the patch: magenta |
+| Textures of one stadium | 1 GB; 1.9 GB with the memory patch | 1.9 GB without the patch, when textures count against the 2 GB as they do on Windows: crash |
+| Meshes in one stadium model | 1,089 | 2,089: crash, cause unknown |
+| Archive (`.cpk`) | 5.2 GB, with a file behind the first 5 GB | |
+
+`tools/large_address.py PES2017.exe on` lets the game use more than 2 GB. It changes one bit in the file
+header, which Windows reads before any DLL is loaded, so `4cc.ini` cannot do it. `off` puts it back.
+Keep a copy of the exe.
+
+An archive must not contain a file named `/placeholder`: the game then ignores the whole archive.
+
+### Distance and detail
+
+Only the far limit of the camera cuts off parts of a stadium. `[camera] min_far` sets it: with 2000, signs
+at 1,000 m were visible and one at 2,000 m was not; with 20000, signs up to 5,000 m were visible and one
+at 8,000 m was not. A stadium mesh can have several detail levels in the file, but the game drew
+the first one at every distance tried, up to 1,900 m.
+
+### Fixed numbers the DLL leaves alone
+
+The game has room for 21,097 players and 653 teams. Both numbers are compiled into more than 60 places
+each, so they stay as they are.
 
 ## `tools/cutscenes.py`: which cutscene plays when
 

@@ -1,4 +1,4 @@
-// PES 2017 4CC DLL: loaded by the game as xinput1_3.dll, no injector needed.
+// Twelfth Man, the PES 2017 DLL for the 4chan Cup: loaded by the game as xinput1_3.dll, no injector needed.
 // Every hook compares the original bytes first and stays off on a mismatch.
 // Switches live in 4cc.ini beside the DLL and are re-read while the game runs.
 #include <windows.h>
@@ -579,40 +579,31 @@ static const Kind kKinds[] = {{"stadiums", 4, 0xec294c, 0xec29a0, 0xec29a4},
                               {"gloves", 0, 0xecb288, 0xecb354, 0}};
 enum { Stadium, Ball, Boots, Gloves, Kinds };
 struct Table {
-    enum { Max = 1000, MaxList = 64000 };
+    enum { Max = 1000, MaxList = 16000 };
     u8 entry[Max][0x90];  // the largest of the four kinds
     u16 sequence[Max];
     struct { u16 id, region; u32 place; } list[MaxList];
     u32 listed;
 };
-static struct { u8* db; Table* kind; } g_tables[4];
-
-static Table* tableOf(u8* db, int kind) {
-    for (auto& t : g_tables) {
-        if (!t.db) {
-            t.kind = (Table*)VirtualAlloc(0, Kinds * sizeof(Table), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-            t.db = db;
-        }
-        if (t.db == db) return t.kind + kind;
-    }
-    static bool told;
-    if (!told) logf("limits: more databases than expected");
-    told = true;
-    return g_tables[3].kind + kind;
+// One set for every database object: the game has one, copies it aside as plain memory before a match and
+// makes a new one after it. The tables hold what was loaded last, so making an object must not clear them.
+static Table g_tables[Kinds];
+static bool g_makingDb;
+static void clearTables() {
+    if (!g_makingDb) memset(g_tables, 0, sizeof(g_tables));
 }
-static void clearTables(u8* db) { memset(tableOf(db, 0), 0, Kinds * sizeof(Table)); }
 
 template <int K> static u8* __fastcall entryAt(u8* db, int, u32 i) {
-    return tableOf(db, K)->entry[i < Table::Max ? i : 0];
+    return g_tables[K].entry[i < Table::Max ? i : 0];
 }
 template <int K> static u32 __fastcall sequenceAt(u8* db, int, u32 i) {
-    return i < *(u32*)(db + kKinds[K].sequences) && i < Table::Max ? tableOf(db, K)->sequence[i] : 0;
+    return i < *(u32*)(db + kKinds[K].sequences) && i < Table::Max ? g_tables[K].sequence[i] : 0;
 }
 template <int K> static void __fastcall setSequence(u8* db, int, u32 i, u32 id) {
-    if (i < Table::Max) tableOf(db, K)->sequence[i] = id;
+    if (i < Table::Max) g_tables[K].sequence[i] = id;
 }
 template <int K> static u8* __fastcall findEntry(u8* db, int, u32 id) {
-    Table* t = tableOf(db, K);
+    Table* t = &g_tables[K];
     u32 n = *(u32*)(db + kKinds[K].count);
     for (u32 i = 0; i < n && i < Table::Max; i++)
         if (*(u16*)(t->entry[i] + kKinds[K].id) == (id & 0xffff)) return t->entry[i];
@@ -625,16 +616,16 @@ static void addListed(Table* t, u32 id, u32 region, u32 place) {
     t->list[t->listed++].place = place;
 }
 static void __fastcall addStadium(u8* list, int, u32 id, u32 region, u32 place) {
-    addListed(tableOf(list - kKinds[Stadium].list, Stadium), id, region, place);
+    addListed(&g_tables[Stadium], id, region, place);
 }
 static void __fastcall addBall(u8* list, int, u32 id, u32 region) {
-    Table* t = tableOf(list - kKinds[Ball].list, Ball);
+    Table* t = &g_tables[Ball];
     addListed(t, id, region, t->listed);
 }
 // out is a std::vector of ids: everything in a region that exists, by place
 template <int K> static void __fastcall listRegion(u8* list, int, u32 region, u32** out) {
     u8* db = list - kKinds[K].list;
-    Table* t = tableOf(db, K);
+    Table* t = &g_tables[K];
     out[1] = out[0];
     for (u32 from = 0;;) {
         u32 next = ~0u;
@@ -653,11 +644,18 @@ template <int K> static void __fastcall listRegion(u8* list, int, u32 region, u3
 static void(__fastcall *o_clearDb)(u8*, int), (__fastcall *o_resetDb)(u8*, int);
 static void __fastcall clearDb(u8* db, int edx) {
     o_clearDb(db, edx);
-    clearTables(db);
+    clearTables();
+}
+static u8*(__fastcall *o_makeDb)(u8*, int);
+static u8* __fastcall makeDb(u8* db, int edx) {
+    g_makingDb = true;
+    db = o_makeDb(db, edx);
+    g_makingDb = false;
+    return db;
 }
 static void __fastcall resetDb(u8* db, int edx) {
     o_resetDb(db, edx);
-    clearTables(db);
+    clearTables();
 }
 
 // Renderer. Handles keep the slot in 15 bits; the game asks for far fewer slots than that.
@@ -671,21 +669,19 @@ static int __cdecl startRenderer(u32* cfg) {
     return r;
 }
 
-// Meshes. The renderer can use 32-bit indices, the model loader just never asks for them.
-static void(__fastcall* o_makeMesh)(u8*, int, u32*);
-static void __fastcall makeMesh(u8* mesh, int edx, u32* from) {
-    enum { Flags = 1, Vertices, Stride, VertexCount, Indices, IndexCount, Kind };
-    if (from[VertexCount] <= 0xffff || !(from[Flags] & 1)) return o_makeMesh(mesh, edx, from);
-    auto makeBuffer = [](u32 at) { return (u32(__cdecl*)(u32, u32, u32))at; };
-    u32* m = (u32*)(mesh + 0x70);
-    m[0] = from[0];
-    m[1] = from[Flags];
-    m[2] = from[VertexCount];
-    m[3] = from[Kind];
-    m[6] = makeBuffer(0x419cee2)(from[VertexCount] * from[Stride], 0, from[Vertices]);
-    m[7] = makeBuffer(0x419dd43)(from[IndexCount], 1, from[Indices]);
-    if (!m[6] || !m[7]) m[1] &= ~1u;
-    logf("limits: mesh of %u vertices, %u indices: %s", from[VertexCount], from[IndexCount], m[6] && m[7] ? "ok" : "failed");
+// Models. A file may store 32-bit indices (type 2, a mesh can then have more than 65536 vertices) and the
+// renderer can use them, but the loader always makes a 16-bit buffer and copies 2 bytes per index into it.
+// Making and filling a 32-bit one here is enough: that copy then writes the same bytes to its first half.
+__attribute__((regparm(1))) static u32 modelIndices(u8* faces, u32 count, u32, u32) {
+    bool wide = faces && *(u32*)(faces + 0xc) == 2;
+    u32 r = ((u32(__cdecl*)(u32, u32, void*))0x419dd43)(count, wide, wide ? *(void**)(faces + 0x20) : 0);
+    if (wide) logf("limits: mesh with %u 32-bit indices: %s", count, r ? "ok" : "failed");
+    static u32 told = 2047;  // the last slot the game has without us
+    if (r >> 17 > told) {
+        logf("limits: index buffer slot %u in use", r >> 17);
+        told = r >> 17 | 0xff;
+    }
+    return r;
 }
 
 static void liftLimits() {
@@ -697,6 +693,7 @@ static void liftLimits() {
     static const u8 addB[] = {0x55, 0x89, 0xe5, 0x8b, 0x81, 0x20, 0x12, 0x00, 0x00};
     static const u8 seh[] = {0x55, 0x89, 0xe5, 0x6a, 0xff};
     static const u8 db[] = {0x55, 0x89, 0xe5, 0x51, 0x53};
+    static const u8 make[] = {0x55, 0x89, 0xe5, 0x6a, 0xff, 0x68, 0x8d, 0xdc, 0x4d, 0x04};
     static const u8 place[] = {0x83, 0xe1, 0x7f}, noCut[] = {0x83, 0xe1, 0xff};
     static void* unused;
     static const struct { u32 at; const u8* want; int n; void* hook; void** orig; } hooks[] = {
@@ -719,6 +716,7 @@ static void liftLimits() {
         {0x381e982, idx, 6, (void*)setSequence<Gloves>, &unused},
         {0x3820a63, db, 5, (void*)clearDb, (void**)&o_clearDb},
         {0x3821142, db, 5, (void*)resetDb, (void**)&o_resetDb},
+        {0x3821a50, make, 10, (void*)makeDb, (void**)&o_makeDb},
     };
     // all or nothing: with half of these, two sets of tables would be in use
     bool all = matches(0x3848ba4, place, 3, "limits");
@@ -727,9 +725,8 @@ static void liftLimits() {
         for (auto& h : hooks) detour("table", h.at, h.want, h.n, h.hook, h.orig);
         write(0x3848ba4, noCut, 3);  // the place in a region was cut to 7 bits
     }
-    static const u8 mesh[] = {0x55, 0x89, 0xe5, 0x56, 0x89, 0xce};
     detour("renderer slots", 0x419ad97, idx, 6, (void*)startRenderer, (void**)&o_startRenderer);
-    detour("big meshes", 0x3e4e42e, mesh, 6, (void*)makeMesh, (void**)&o_makeMesh);
+    recall("model indices", 0x3e5a467, 0x419dd43, (void*)modelIndices);
 }
 
 // ---------------------------------------------------------------- XInput and one pad
@@ -993,7 +990,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, void*) {
     DeleteFileA(g_logPath);
     char exe[MAX_PATH];
     GetModuleFileNameA(0, exe, sizeof exe);
-    logf("4cc dll in %s", exe);
+    logf("Twelfth Man in %s", exe);
     if (!GetPrivateProfileIntA("main", "enabled", 1, g_ini)) {
         logf("disabled in 4cc.ini");
         return TRUE;

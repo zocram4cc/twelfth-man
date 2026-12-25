@@ -13,7 +13,8 @@ DIR holds the newest copies of these files, as extracted from the download cpk t
     common/etc/pesdb/StadiumOrderInConfederation.bin     the same, once per region
 
 They are looked up by name anywhere below DIR and written back in place. All four are needed: a
-stadium that is missing from data_st_list.bin never shows up. The game has room for 40 stadiums.
+stadium that is missing from data_st_list.bin never shows up. The game has room for 40 stadiums
+with ids up to 63; [limits] enabled=1 in 4cc.ini makes that 255 stadiums with ids up to 255.
 The model files go in stNNN folders as for any other stadium; one that is listed but has no files
 makes the match load forever.
 """
@@ -24,8 +25,8 @@ from pathlib import Path
 NAMES = "data_st_list.bin", "Stadium.bin", "StadiumOrder.bin", "StadiumOrderInConfederation.bin"
 ROW = 272
 NAME_EN, NAME, KEY = 8, 129, 250  # offsets of the texts in a row
-MAX_ID = 63  # the menu order keeps 6 bits: 93 would trade places with 29
-MAX_STADIUMS = 40  # the game keeps them in an array of 40; more overwrite the first one
+MAX_ID = 255  # the menu passes the id on as one byte
+PLAIN_ID, PLAIN_STADIUMS = 63, 40  # without the DLL: 6 bits in the menu order, an array of 40
 
 
 def split(data, size):
@@ -67,8 +68,6 @@ def add(tables, new):
         )
         ids.append(number)
         order_ids.append(number)
-    if len(ids) > MAX_STADIUMS:
-        raise ValueError(f"{len(ids)} stadiums, the game has room for {MAX_STADIUMS}")
     rows.sort(key=row_id)
     ids.sort()
     out_regions, place = b"", 0
@@ -100,6 +99,8 @@ def main(argv):
         for path, data in zip(paths, tables):
             path.write_bytes(data)
     ids = struct.unpack(f"<{len(tables[0]) // 4}I", tables[0])[1:]
+    if len(ids) > PLAIN_STADIUMS or max(ids) > PLAIN_ID:
+        print("These need [limits] enabled=1 in 4cc.ini.", file=sys.stderr)
     for row in split(tables[1], ROW):
         shown = "" if row_id(row) in ids else "  (not in data_st_list.bin: hidden)"
         print(f"{row_id(row):3} {row[NAME_EN:NAME].split(bytes(1))[0].decode()}{shown}")
