@@ -169,6 +169,7 @@ static void setClock(float now) {
     static u32 found[4096];
     static int n, stage;
     static DWORD next;
+    if (now < 600) return;  // near 0 the value is not distinctive: half of memory would match
     if ((int)(GetTickCount() - next) < 0) return;
     next = GetTickCount() + 300;
     if (stage == 0) {
@@ -186,9 +187,13 @@ static void setClock(float now) {
         if (!IsBadWritePtr((void*)found[i], 4) && *(float*)found[i] == now) found[k++] = found[i];
     n = k;
     if (++stage < 3) return;
+    stage = 0;
+    if (n < 1 || n > 12) {
+        logf("debug: clock not set, %d matches", n);
+        return;
+    }
     for (int i = 0; i < n; i++) *(float*)found[i] = g_clockTo;
     logf("debug: clock %d to %d in %d places", (int)now, (int)g_clockTo, n);
-    stage = 0;
     g_clockTo = 0;
 }
 static void debugMatch() {
@@ -332,18 +337,28 @@ static void __fastcall selB(u8* self, int edx) { select("B", o_selB, self, edx);
 // The game asks this at full time (90 minutes or extra time) and again after a shootout: is there
 // a special end scene? It answers 0x70001 / 0x70002 when a real final was won, 0 in exhibition.
 static u32(__fastcall* o_endScene)(u8*, int, u32, u32);
+// After a shootout the caller has just picked the plain ending: 0x70023 home won, 0x70024 away won.
+// It holds it in ebx. The score does not count the last kick yet, so this is the only sure winner.
+extern "C" {
+u32 g_plainEnd __asm__("g_plainEnd");
+u32 g_endSceneAt __asm__("g_endSceneAt") = 0x2c7e144;
+}
+__attribute__((naked)) static void shootoutEnd() {
+    __asm__("movl %ebx, g_plainEnd\n\tjmp *g_endSceneAt");
+}
 static u32 __fastcall endScene(u8* self, int edx, u32 a, u32 shootout) {
     u32 r = o_endScene(self, edx, a, shootout);
     u32 result = *(u32*)(self + 0xcec);  // 0 home won, 1 away won, 2 level; set before the full-time call
-    bool won = (shootout & 0xff) || result < 2;
+    u32 winner = shootout & 0xff ? g_plainEnd - 0x70023 : result;
+    bool won = winner < 2;
     u32 give = r;
     if (!r && won && g_cfg.cupOn && g_cfg.cupId > 0) {
         give = 0x70001 + ((shootout & 0xff) != 0);
-        u32 winner = *(u32*)(self + 0xce8);
-        if (winner < 2) *(u32*)(self + 0xcf0 + winner * 4) |= 1;  // as the game marks a trophy shown
+        *(u32*)(self + 0xce8) = winner;  // the game's own guess here depends on who holds a pad
+        *(u32*)(self + 0xcf0 + winner * 4) |= 1;  // as the game marks a trophy shown
     }
     logf("end scene: shootout %u result %u winner %u, game says %05x, using %05x", shootout & 0xff, result,
-         *(u32*)(self + 0xce8), r, give);
+         winner, r, give);
     return give;
 }
 
@@ -579,6 +594,7 @@ static void install() {
     static const u8 end[] = {0x55, 0x89, 0xe5, 0x6a, 0xff};
     static const u8 stats[] = {0x8d, 0x81, 0xfc, 0x17, 0x03, 0x00};
     detour("end scene", 0x2c7e144, end, 5, (void*)endScene, (void**)&o_endScene);
+    recall("shootout winner", 0x2c983d2, 0x2c7e144, (void*)shootoutEnd);
     detour("team stats", 0x30863e5, stats, 6, (void*)teamStats, (void**)&o_teamStats);
     recall("camera", 0x40ceb9b, 0x3d04ba0, (void*)setFar);
     recall("debug camera", 0x40ceb47, 0x3808865, (void*)cameraFilled);
