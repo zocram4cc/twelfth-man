@@ -32,12 +32,14 @@ A new crowd file can use the models of another folder with full paths, for examp
 ## `tools/stadium_slots.py`: more stadiums
 
 Adds stadiums to the four files that list them. The game has room for 40, with ids up to 63.
+Size was not a limit in testing: a stadium with 490 MB of textures loaded (under Wine).
 
 ## `tools/cutscenes.py`: which cutscene plays when
 
 Turns the event tables (`common/demo/fixdemo/end/table_end.bin` and the other nine) into JSON and
 back: which scenes a match event plays, and which files each scene uses. Also unpacks and packs the
 `.fdc` scene files. The codes in `4cc.log`, such as `70015`, are the event codes in the table.
+An edited table must replace the one in `Data/dt12_win.cpk`; a download cpk is read too late.
 
 ## `tools/gani.py`: cutscene animations
 

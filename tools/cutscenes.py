@@ -15,6 +15,10 @@ together: camera, players, effects, crowd.
 In the JSON you can change
   events:  which scenes an event plays, in which order (same number of scenes as before)
   cuts:    which .fdc files a cut plays; reuse any name from the same cut_data folder
+The game reads the tables while it starts, before the download cpks: an edited table has to replace
+the one in Data/dt12_win.cpk. Keep the first scenes of an event as they are; an event that opens
+with a trophy scene never starts.
+
 The codes are the ones in 4cc.log: 0x70015 is row 0x15 of table 7 (end), END_USC.
 
 An .fdc is a plain container. unpack writes its parts as numbered files and an index.json with
