@@ -229,6 +229,9 @@ static void select(const char* name, Selector orig, u8* self, int edx) {
     u32 id = *(u32*)(s + 0x2c08), group = *(u32*)(s + 0x2c0c);
     u32 before = **(u32**)(self + 4);
     bool swap = g_cfg.cupOn && g_cfg.cupId > 0;
+    // A won exhibition match ends on scene 0x70023, after extra time and penalties are settled.
+    // A won final ends on 0x70001, which the game then turns into the cup's own trophy scene.
+    if (swap && before == 0x70023) **(u32**)(self + 4) = 0x70001;
     if (swap) {
         *(u32*)(s + 0x2c08) = g_cfg.cupId;
         *(u32*)(s + 0x2c0c) = ((u32(__cdecl*)(u32))0x4063cd6)(g_cfg.cupId);
