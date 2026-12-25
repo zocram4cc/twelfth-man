@@ -46,6 +46,8 @@ static struct {
     int camOn;       // debug only: bit 0 position, bit 1 target, bit 2 lens, bit 3 log the block
     float cam[7];
     int icon, iconOpacity;
+    int watch;       // debug only
+    char todo[32];   // debug only
 } g_cfg;
 
 static void loadConfig() {
@@ -61,6 +63,8 @@ static void loadConfig() {
     g_cfg.cupOn = num("cup_final", "enabled", 0);
     g_cfg.cupId = num("cup_final", "cup", 0);
     g_cfg.trace = num("debug", "trace", 0);
+    g_cfg.watch = num("debug", "watch", 0);
+    GetPrivateProfileStringA("debug", "do", "", g_cfg.todo, sizeof g_cfg.todo, g_ini);
     g_cfg.camOn = num("debug", "camera", 0);
     static const char* const keys[] = {"x", "y", "z", "tx", "ty", "tz", "lens"};
     for (int i = 0; i < 7; i++) {
@@ -145,10 +149,89 @@ static void __cdecl setFar(u8* cam, float value) {
     *(float*)(cam + 0x2c) = g_cfg.farOn && value < g_cfg.farMin ? g_cfg.farMin : value;
 }
 
+// Debug only. [debug] do=<n>:<action> runs the action once, on the game's thread, whenever the
+// text changes: goal_home, goal_away (the game's own goal counter) or end_period (match clock).
+// Everything after that - whistle, extra time, shootout, scenes - is the game's own doing.
+static u8* g_teamStats;  // home; the away block follows 0x28e30 later
+static void*(__fastcall* o_teamStats)(u8*, int);
+static void* __fastcall teamStats(u8* owner, int edx) {
+    g_teamStats = owner + 0x317fc;
+    return o_teamStats(owner, edx);
+}
+static u8* matchState() {
+    u8* root = *(u8**)0x25a9e68;
+    return root ? *(u8**)(root + 0x124) : 0;
+}
+// The clock is copied through several objects each frame, so all live copies are set together:
+// every float equal to it now that still equals it on two later frames.
+static float g_clockTo;
+static void setClock(float now) {
+    static u32 found[4096];
+    static int n, stage;
+    static DWORD next;
+    if ((int)(GetTickCount() - next) < 0) return;
+    next = GetTickCount() + 300;
+    if (stage == 0) {
+        n = 0;
+        MEMORY_BASIC_INFORMATION r;
+        for (u8* a = (u8*)0x10000; a < (u8*)0x7fff0000 && VirtualQuery(a, &r, sizeof r); a = (u8*)r.BaseAddress + r.RegionSize)
+            if (r.State == MEM_COMMIT && (r.Protect == PAGE_READWRITE || r.Protect == PAGE_EXECUTE_READWRITE))
+                for (float *f = (float*)r.BaseAddress, *e = (float*)((u8*)f + r.RegionSize); f < e; f++)
+                    if (*f == now && n < 4096) found[n++] = (u32)f;
+        stage = 1;
+        return;
+    }
+    int k = 0;
+    for (int i = 0; i < n; i++)
+        if (!IsBadWritePtr((void*)found[i], 4) && *(float*)found[i] == now) found[k++] = found[i];
+    n = k;
+    if (++stage < 3) return;
+    for (int i = 0; i < n; i++) *(float*)found[i] = g_clockTo;
+    logf("debug: clock %d to %d in %d places", (int)now, (int)g_clockTo, n);
+    stage = 0;
+    g_clockTo = 0;
+}
+static void debugMatch() {
+    static char done[32];
+    static DWORD next;
+    u8* m = matchState();
+    if (!m) return;
+    if (g_cfg.watch && (int)(GetTickCount() - next) >= 0) {
+        next = GetTickCount() + 1000;
+        char t[480];
+        int n = 0;
+        for (int i = 0; i < 24; i++) n += snprintf(t + n, sizeof t - n, " %x", *(u32*)(m + 0x1168 + i * 4));
+        logf("match state:%s", t);
+        if (g_teamStats)
+            for (int k = 0; k < 2; k++) {
+                u32* g = (u32*)(g_teamStats + k * 0x28e30 + 0x1f4);
+                logf("goals %s: %u %u %u %u %u %u %u %u %u", k ? "away" : "home", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8]);
+            }
+    }
+    if (g_clockTo > 0) setClock(*(float*)(m + 0x1170));
+    if (!strcmp(done, g_cfg.todo)) return;
+    strcpy(done, g_cfg.todo);
+    const char* act = strchr(done, ':');
+    if (!act) return;
+    float clock = *(float*)(m + 0x1170);  // match seconds * 60
+    // Periods in play are 1 and 3 (45 minutes), 5 and 7 (extra time, 15); the clock restarts in each.
+    u32 period = *(u32*)(m + 0x1168);
+    int length = period <= 3 ? 45 : 15, minute = (int)(clock / 3600), third = minute < 44 ? minute / 15 : 2;
+    u32 slice = period <= 1 ? third : period <= 3 ? 3 + third : period <= 5 ? 6 : 7;
+    logf("debug: %s at minute %d, period %u", act + 1, minute, period);
+    if (!strcmp(act, ":end_period")) {
+        g_clockTo = length * 3600.f - 60;
+    } else if (g_teamStats && (!strcmp(act, ":goal_home") || !strcmp(act, ":goal_away"))) {
+        // Slices: six of 15 minutes, then the halves of extra time.
+        ((void(__thiscall*)(u8*, u32))0x2f7c89b)(g_teamStats + (act[6] == 'a') * 0x28e30, slice);
+    }
+}
+
 // Runs right after the game fills its camera block for the frame. The block's fields are at
 // +0x00 look-at point, +0x10 position, +0x40 lens (radians), +0x44 near, +0x48 far.
 static void* __cdecl cameraFilled() {
     float* b = (float*)0x26c2fd0;
+    debugMatch();
     if (g_cfg.camOn & 8) {
         static DWORD next;
         if ((int)(GetTickCount() - next) >= 0) {
@@ -229,9 +312,6 @@ static void select(const char* name, Selector orig, u8* self, int edx) {
     u32 id = *(u32*)(s + 0x2c08), group = *(u32*)(s + 0x2c0c);
     u32 before = **(u32**)(self + 4);
     bool swap = g_cfg.cupOn && g_cfg.cupId > 0;
-    // A won exhibition match ends on scene 0x70023, after extra time and penalties are settled.
-    // A won final ends on 0x70001, which the game then turns into the cup's own trophy scene.
-    if (swap && before == 0x70023) **(u32**)(self + 4) = 0x70001;
     if (swap) {
         *(u32*)(s + 0x2c08) = g_cfg.cupId;
         *(u32*)(s + 0x2c0c) = ((u32(__cdecl*)(u32))0x4063cd6)(g_cfg.cupId);
@@ -248,6 +328,24 @@ static void select(const char* name, Selector orig, u8* self, int edx) {
 }
 static void __fastcall selA(u8* self, int edx) { select("A", o_selA, self, edx); }
 static void __fastcall selB(u8* self, int edx) { select("B", o_selB, self, edx); }
+
+// The game asks this at full time (90 minutes or extra time) and again after a shootout: is there
+// a special end scene? It answers 0x70001 / 0x70002 when a real final was won, 0 in exhibition.
+static u32(__fastcall* o_endScene)(u8*, int, u32, u32);
+static u32 __fastcall endScene(u8* self, int edx, u32 a, u32 shootout) {
+    u32 r = o_endScene(self, edx, a, shootout);
+    u32 result = *(u32*)(self + 0xcec);  // 0 home won, 1 away won, 2 level; set before the full-time call
+    bool won = (shootout & 0xff) || result < 2;
+    u32 give = r;
+    if (!r && won && g_cfg.cupOn && g_cfg.cupId > 0) {
+        give = 0x70001 + ((shootout & 0xff) != 0);
+        u32 winner = *(u32*)(self + 0xce8);
+        if (winner < 2) *(u32*)(self + 0xcf0 + winner * 4) |= 1;  // as the game marks a trophy shown
+    }
+    logf("end scene: shootout %u result %u winner %u, game says %05x, using %05x", shootout & 0xff, result,
+         *(u32*)(self + 0xce8), r, give);
+    return give;
+}
 
 static void(__fastcall* o_setCup)(u8*, int, u32);
 static void __fastcall setCup(u8* s, int edx, u32 id) {
@@ -478,6 +576,10 @@ static void install() {
     static const u8 sA[] = {0x55, 0x89, 0xe5, 0x83, 0xec, 0x2c};
     static const u8 sB[] = {0x55, 0x89, 0xe5, 0x83, 0xec, 0x20};
     static const u8 wr[] = {0x55, 0x89, 0xe5, 0x8b, 0x45, 0x08};
+    static const u8 end[] = {0x55, 0x89, 0xe5, 0x6a, 0xff};
+    static const u8 stats[] = {0x8d, 0x81, 0xfc, 0x17, 0x03, 0x00};
+    detour("end scene", 0x2c7e144, end, 5, (void*)endScene, (void**)&o_endScene);
+    detour("team stats", 0x30863e5, stats, 6, (void*)teamStats, (void**)&o_teamStats);
     recall("camera", 0x40ceb9b, 0x3d04ba0, (void*)setFar);
     recall("debug camera", 0x40ceb47, 0x3808865, (void*)cameraFilled);
     detour("coach", 0x31dd7df, b6, 6, (void*)barInit, (void**)&o_barInit);
