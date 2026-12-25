@@ -65,16 +65,20 @@ These lists grow as needed; the reader has no fixed maximum for them.
 
 | Where | What |
 |---|---|
-| 0 | two u32, both 1 |
+| 0 | two u32, mostly 1 and 1; meaning unknown |
 | 8 | 12 u32: offsets of the parts of the stadium, 0 for an empty one |
-| part + 2 | u8: number of blocks, so at most 255 |
+| part + 2 | u8: number of blocks, so at most 255 (20 in the game's files) |
 | part + 4 | u32 per block: its offset |
 | block | 6 floats: a box around it (lowest, then highest corner) |
 | block + 0x18 | u32: number of seating areas |
-| block + 0x1c | 4 values, meaning unknown |
-| block + 0x2c | the areas, 96 bytes each: 4 corners (3 floats each), 4 texture positions (2 floats each), 4 values of unknown meaning |
+| block + 0x1c | the areas, 96 bytes each |
 
-The largest file in the game and the 4CC pack has 878 areas. 17,560 in one stadium worked.
+The parts are the four sides with three tiers each, from the pitch outwards: 0 to 2 at +z, 3 to 5 at -z,
+6 to 8 at -x, 9 to 11 at +x. An area has a u32 (its number in the block), three floats between 0 and 1
+(meaning unknown), 4 corners (3 floats each) and 4 texture positions (2 floats each).
+
+The largest file in the game and the 4CC pack has 878 areas. 17,560 in one stadium worked, without
+the DLL having to change anything.
 
 ## `tools/stadium_slots.py`: more stadiums
 
@@ -105,7 +109,9 @@ Sizes that work:
 |---|---|---|
 | Texture | 8192x8192; 16384x16384 with the memory patch | 16384x16384 without the patch: magenta |
 | Textures of one stadium | 1 GB; 1.9 GB with the memory patch | 1.9 GB without the patch, when textures count against the 2 GB as they do on Windows: crash |
+| Stadium model file | 328 MB with 7.6 million triangles | |
 | Meshes in one stadium model | 1,089 | 2,089: crash, cause unknown |
+| Bones in one mesh of a player | 64 | 72 and more: the game freezes or closes; split the mesh |
 | Archive (`.cpk`) | 5.2 GB, with a file behind the first 5 GB | |
 
 `tools/large_address.py PES2017.exe on` lets the game use more than 2 GB. It changes one bit in the file
@@ -113,6 +119,9 @@ header, which Windows reads before any DLL is loaded, so `4cc.ini` cannot do it.
 Keep a copy of the exe.
 
 An archive must not contain a file named `/placeholder`: the game then ignores the whole archive.
+
+For comparison, the largest things in the 4CC pack: a player with 483,711 vertices, a player mesh with
+65,307 vertices and one with 63 bones, a player model of 22 MB with 314,960 vertices.
 
 ### Distance and detail
 
