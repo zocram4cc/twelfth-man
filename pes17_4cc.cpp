@@ -136,6 +136,25 @@ static bool recall(const char* name, u32 at, u32 target, void* hook) {
     return true;
 }
 
+// ---------------------------------------------------------------- goal replays
+// Only the team that scored can answer "Replay Control". From the goal scene until the match camera
+// is back for a second, one pad mode gives the pad to both teams; no tactics can be open by then.
+static volatile LONG g_goalReplay;
+static volatile DWORD g_goalAt, g_awayAt;  // goal scene picked, last frame of any other camera
+static void goalScene() {
+    g_goalAt = g_awayAt = GetTickCount();
+    g_goalReplay = 1;
+}
+static void goalCamera(float far_) {
+    if (!g_goalReplay) return;
+    DWORD now = GetTickCount();
+    if (far_ != 250) g_awayAt = now;
+    else if (now - g_awayAt > (g_awayAt == g_goalAt ? 10000 : 1000)) {
+        g_goalReplay = 0;
+        if (g_cfg.trace) logf("goal replay over after %u ms", now - g_goalAt);
+    }
+}
+
 // ---------------------------------------------------------------- draw distance
 static void __cdecl setFar(u8* cam, float value) {
     static float seen[16];
@@ -146,6 +165,7 @@ static void __cdecl setFar(u8* cam, float value) {
         seen[nseen++] = value;
         logf("camera far %d.%02d", (int)value, (int)(value * 100) % 100);
     }
+    goalCamera(value);
     *(float*)(cam + 0x2c) = g_cfg.farOn && value < g_cfg.farMin ? g_cfg.farMin : value;
 }
 
@@ -312,6 +332,7 @@ static void select(const char* name, Selector orig, u8* self, int edx) {
         *(u32*)(s + 0x2c0c) = group;
     }
     u32 after = **(u32**)(self + 4);
+    if (after >> 16 == 3) goalScene();
     if (g_cfg.trace || before != after)
         logf("scene %s: %05x -> %05x (cup %u/%u raw %x%s)", name, before, after, id, group,
              *(u32*)(s + 0x44), swap ? ", swapped" : "");
@@ -422,7 +443,7 @@ extern "C" DWORD WINAPI p_XInputGetState(DWORD i, XINPUT_STATE* out) {
         logf("one pad: now controlling team %ld", g_active + 1);
     }
     if (padCombo) s.Gamepad.wButtons &= ~combo;
-    if ((LONG)i != g_active) memset(&s.Gamepad, 0, sizeof s.Gamepad);
+    if ((LONG)i != g_active && !g_goalReplay) memset(&s.Gamepad, 0, sizeof s.Gamepad);
     s.dwPacketNumber = InterlockedIncrement(&g_seq);
     *out = s;
     return ERROR_SUCCESS;
