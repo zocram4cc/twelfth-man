@@ -162,39 +162,18 @@ static u8* matchState() {
     u8* root = *(u8**)0x25a9e68;
     return root ? *(u8**)(root + 0x124) : 0;
 }
-// The clock is copied through several objects each frame, so all live copies are set together:
-// every float equal to it now that still equals it on two later frames.
+// The match state is published every frame from its owner, which keeps the real clock at +0x1f94.
 static float g_clockTo;
-static void setClock(float now) {
-    static u32 found[4096];
-    static int n, stage;
-    static DWORD next;
-    if (now < 600) return;  // near 0 the value is not distinctive: half of memory would match
-    if ((int)(GetTickCount() - next) < 0) return;
-    next = GetTickCount() + 300;
-    if (stage == 0) {
-        n = 0;
-        MEMORY_BASIC_INFORMATION r;
-        for (u8* a = (u8*)0x10000; a < (u8*)0x7fff0000 && VirtualQuery(a, &r, sizeof r); a = (u8*)r.BaseAddress + r.RegionSize)
-            if (r.State == MEM_COMMIT && (r.Protect == PAGE_READWRITE || r.Protect == PAGE_EXECUTE_READWRITE))
-                for (float *f = (float*)r.BaseAddress, *e = (float*)((u8*)f + r.RegionSize); f < e; f++)
-                    if (*f == now && n < 4096) found[n++] = (u32)f;
-        stage = 1;
-        return;
+static void(__fastcall* o_publish)(u8*, int, u32);
+static void __fastcall publish(u8* owner, int edx, u32 a) {
+    float& clock = *(float*)(owner + 0x1f94);
+    u8* m = matchState();
+    if (g_clockTo > 0 && m && clock > 600 && fabsf(clock - *(float*)(m + 0x1170)) < 120) {
+        logf("debug: clock %d to %d", (int)clock, (int)g_clockTo);
+        clock = g_clockTo;
+        g_clockTo = 0;
     }
-    int k = 0;
-    for (int i = 0; i < n; i++)
-        if (!IsBadWritePtr((void*)found[i], 4) && *(float*)found[i] == now) found[k++] = found[i];
-    n = k;
-    if (++stage < 3) return;
-    stage = 0;
-    if (n < 1 || n > 12) {
-        logf("debug: clock not set, %d matches", n);
-        return;
-    }
-    for (int i = 0; i < n; i++) *(float*)found[i] = g_clockTo;
-    logf("debug: clock %d to %d in %d places", (int)now, (int)g_clockTo, n);
-    g_clockTo = 0;
+    o_publish(owner, edx, a);
 }
 static void debugMatch() {
     static char done[32];
@@ -213,7 +192,6 @@ static void debugMatch() {
                 logf("goals %s: %u %u %u %u %u %u %u %u %u", k ? "away" : "home", g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8]);
             }
     }
-    if (g_clockTo > 0) setClock(*(float*)(m + 0x1170));
     if (!strcmp(done, g_cfg.todo)) return;
     strcpy(done, g_cfg.todo);
     const char* act = strchr(done, ':');
@@ -594,6 +572,8 @@ static void install() {
     static const u8 end[] = {0x55, 0x89, 0xe5, 0x6a, 0xff};
     static const u8 stats[] = {0x8d, 0x81, 0xfc, 0x17, 0x03, 0x00};
     detour("end scene", 0x2c7e144, end, 5, (void*)endScene, (void**)&o_endScene);
+    static const u8 pub[] = {0x55, 0x89, 0xe5, 0x83, 0xec, 0x24};
+    detour("match clock", 0x2c02e47, pub, 6, (void*)publish, (void**)&o_publish);
     recall("shootout winner", 0x2c983d2, 0x2c7e144, (void*)shootoutEnd);
     detour("team stats", 0x30863e5, stats, 6, (void*)teamStats, (void**)&o_teamStats);
     recall("camera", 0x40ceb9b, 0x3d04ba0, (void*)setFar);
