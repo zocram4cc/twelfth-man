@@ -1,8 +1,8 @@
 # Twelfth Man
 
 Twelfth Man extends PES 2017 for the 4chan Cup. It can turn coach mode on by default, let one controller
-run both teams, play cup-final cutscenes in exhibition matches, and make room for more and larger
-stadiums. It is a DLL that the game loads by itself, plus a few Python tools for people who make mods.
+run both teams, play the cutscenes of other competitions in exhibition matches, and make room for more
+and larger stadiums. It is a DLL that the game loads by itself, plus a few Python tools for people who make mods.
 
 It is made for versions 1.0.9.2 and 1.0.9.3 of the game. So far it has been tested only on Linux, under
 Wine, and not on Windows.
@@ -28,17 +28,19 @@ To uninstall, delete `xinput1_3.dll`, `4cc.ini` and `4cc.log`. If you also used 
 |---|---|
 | `[coach]` | Turns coach mode on by default for every team that has a controller, in offline matches. With `assign_pads=1`, controller 1 gets the home team and controller 2 the away team. |
 | `[onepad]` | Lets one controller run both teams, as long as it is the only one connected. Back+RB or F9 switches team. A small icon shows which team you have, and F8 hides it. |
-| `[cup_final]` | Plays cup-final cutscenes in exhibition matches, see [Cup-final cutscenes](#cup-final-cutscenes). |
+| `[cup_final]` | Plays the cutscenes of other competitions in exhibition matches, see [Cutscenes](#cutscenes). |
 | `[camera]` | Stops distant stands and pitch from being cut off in replays and cutscenes. |
 | `[audience]` | Chooses the crowd for each stadium, see [Crowds](docs/crowds.md). |
 | `[limits]` | Allows more and larger stadiums and models, see [Limits](docs/limits.md). |
 
-### Cup-final cutscenes
+### Cutscenes
 
 With `[cup_final]` on, General Settings before a match has two more rows, **Cutscenes : Entrance** and
-**Cutscenes : Full Time**. Normal leaves the match as it is. Champions League, Europa League, Super Cup,
-Copa Libertadores and AFC Champions League play the scenes of that cup's final, with its own trophy. A
-rematch skips the entrance, so start a new match to see it.
+**Cutscenes : Full Time**. They offer cup finals with their own trophies, derbies, league titles,
+promotion, relegation, retirement and more. Normal leaves the match as it is. A rematch skips the
+entrance, and the full time scenes play only when a team wins.
+
+[Cutscenes](docs/cutscenes.md) lists every choice and what it shows.
 
 ## For modders
 

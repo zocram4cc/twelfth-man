@@ -42,10 +42,128 @@ static void logf(const char* fmt, ...) {
     LeaveCriticalSection(&g_lock);
 }
 
+// ---------------------------------------------------------------- scene sets
+// What the two rows in General Settings offer. An event is a list of scenes in the game's own tables; the
+// cup decides which trophy, boards and flags those scenes show (0 = the plain ones). Left out: the
+// entrances of a friendly (10001-10003, 10005, 10006) and the shootout's own endings (70023, 70024).
+enum { Libertadores = 25 };
+struct SceneSet {
+    const char* name;  // also what 4cc.ini stores
+    u32 event;
+    int cup;
+    bool final;
+};
+static const SceneSet kEntrances[] = {
+    {"Normal", 0, 0, false},
+    {"Champions League : Final", 0x10018, 13, true},
+    {"Champions League", 0x10014, 13, false},
+    {"Champions League : Choreography", 0x10015, 13, false},
+    {"Europa League : Final", 0x10019, 20, true},
+    {"Europa League", 0x10016, 20, false},
+    {"Europa League : Choreography", 0x10017, 20, false},
+    {"Super Cup", 0x1001a, 21, true},
+    {"Copa Libertadores : Final", 0x10028, Libertadores, true},
+    {"Copa Libertadores", 0x10027, Libertadores, false},
+    {"Copa Sudamericana : Final", 0x10028, 29, true},
+    {"Copa Sudamericana", 0x10027, 29, false},
+    {"Recopa Sudamericana", 0x10028, 30, true},
+    {"AFC Champions League : Final", 0x10032, 33, true},
+    {"AFC Champions League", 0x10030, 33, false},
+    {"AFC Champions League : Choreography", 0x10031, 33, false},
+    {"Club World Cup : Final", 0x1002f, 0x78, true},
+    {"Club World Cup", 0x10007, 0x78, false},
+    {"International Cup : Final", 0x1002c, 0x87, true},
+    {"International Cup : Final, Home Anthem", 0x1002a, 0x87, true},
+    {"International Cup : Final, Away Anthem", 0x1002b, 0x87, true},
+    {"International Cup : Final, No Anthem", 0x10029, 0x87, true},
+    {"International Cup", 0x10004, 0x87, false},
+    {"European Cup : Final", 0x1002c, 0x8b, true},
+    {"European Cup", 0x10004, 0x8b, false},
+    {"Asian Cup : Final", 0x1002c, 0x8f, true},
+    {"Asian Cup", 0x10004, 0x8f, false},
+    {"African Cup : Final", 0x1002c, 0x90, true},
+    {"African Cup", 0x10004, 0x90, false},
+    {"American Cup : Final", 0x1002c, 0x91, true},
+    {"American Cup", 0x10004, 0x91, false},
+    {"KONAMI Cup : Final", 0x1002f, 0x9b, true},
+    {"National Team v Club : Final", 0x1002d, 0x9b, true},
+    {"Club v National Team : Final", 0x1002e, 0x9b, true},
+    {"Domestic Cup : Final", 0x10012, 0, true},
+    {"Domestic Cup : Final, Anthem", 0x10013, 0, true},
+    {"S. American Cup : Final", 0x10025, 0, true},
+    {"S. American Cup : Final, Anthem", 0x10026, 0, true},
+    {"Derby", 0x10007, 0, false},
+    {"S. American Derby", 0x1001b, 0, false},
+    {"League : Choreography", 0x10008, 0, false},
+    {"League : Featured Player", 0x10009, 0, false},
+    {"League : Home 1", 0x1000a, 0, false},
+    {"League : Home 2", 0x1000b, 0, false},
+    {"League : Home 3", 0x1000c, 0, false},
+    {"League : Home 4", 0x1000d, 0, false},
+    {"League : Away 1", 0x1000e, 0, false},
+    {"League : Away 2", 0x1000f, 0, false},
+    {"League : Away 3", 0x10010, 0, false},
+    {"League : Away 4", 0x10011, 0, false},
+    {"S. American League : Featured Player", 0x1001c, 0, false},
+    {"S. American League : Home 1", 0x1001d, 0, false},
+    {"S. American League : Home 2", 0x1001e, 0, false},
+    {"S. American League : Home 3", 0x1001f, 0, false},
+    {"S. American League : Home 4", 0x10020, 0, false},
+    {"S. American League : Away 1", 0x10021, 0, false},
+    {"S. American League : Away 2", 0x10022, 0, false},
+    {"S. American League : Away 3", 0x10023, 0, false},
+    {"S. American League : Away 4", 0x10024, 0, false},
+};
+enum : u32 { RunnerUp = 0x70025, ThirdPlace = 0x70027, Relegation = 0x7002a, RetireLegend = 0x7002c, RetireMaster = 0x7002d };
+static const SceneSet kEndings[] = {
+    {"Normal", 0, 0, false},
+    {"Champions League", 0x70011, 13, true},
+    {"Europa League", 0x70013, 20, true},
+    {"Super Cup", 0x70015, 21, true},
+    {"Copa Libertadores", 0x70017, Libertadores, true},
+    {"Copa Sudamericana, Recopa", 0x70017, 29, true},  // the game has one made-up trophy for both
+    {"AFC Champions League", 0x70019, 33, true},
+    {"Club World Cup", 0x7000d, 0x78, true},
+    {"International Cup", 0x70003, 0x87, true},
+    {"European Cup", 0x7000b, 0x8b, true},
+    {"Asian Cup", 0x70009, 0x8f, true},
+    {"African Cup", 0x70005, 0x90, true},
+    {"American Cup", 0x70007, 0x91, true},
+    {"KONAMI Cup", 0x7000f, 0x9b, true},
+    {"Cup Win, No Trophy", 0x70001, 0, true},
+    {"League Title", 0x7001b, 0, true},
+    {"League Title : Second Division", 0x70022, 0, true},
+    {"League Title : S. America", 0x7001f, 0, true},
+    {"League Title : France", 0x7001c, 0, true},
+    {"League Title : France, Second Division", 0x7001d, 0, true},
+    {"League Title : Netherlands", 0x7001e, 0, true},
+    {"League Title : Brazil", 0x70020, 0, true},
+    {"League Title : Chile", 0x70021, 0, true},
+    {"Runner-up", RunnerUp, 0, true},
+    {"Third Place", ThirdPlace, 0, true},
+    {"Promotion", 0x70029, 0, true},
+    {"Relegation", Relegation, 0, true},
+    {"Last League Match", 0x7002b, 0, true},
+    {"Retirement", RetireMaster, 0, true},
+    {"Retirement : Legend", RetireLegend, 0, true},
+};
+static const struct {
+    const SceneSet* set;
+    int count;
+} kSets[] = {{kEntrances, sizeof kEntrances / sizeof *kEntrances}, {kEndings, sizeof kEndings / sizeof *kEndings}};
+
+// Up to v1.2 the file held the cup's number; the first set with that cup is the one it meant.
+static int findSet(int row, const char* v) {
+    int cup = atoi(v);
+    for (int i = 0; i < kSets[row].count; i++)
+        if (!lstrcmpiA(v, kSets[row].set[i].name) || (cup && cup == kSets[row].set[i].cup)) return i;
+    return 0;
+}
+
 // ---------------------------------------------------------------- settings
 static struct {
     int farOn, coachOn, onePad, assignPads, audienceOn, cupOn, trace;
-    int scenes[2];   // cup whose scenes play: 0 at the entrance, 1 after the match; 0 = normal
+    int scenes[2];   // which of kSets plays: [0] at the entrance, [1] after the match; 0 = normal
     float farMin;
     int camOn;       // debug only: bit 0 position, bit 1 target, bit 2 lens, bit 3 log the block
     float cam[7];
@@ -65,8 +183,11 @@ static void loadConfig() {
     g_cfg.iconOpacity = num("onepad", "opacity", 60);
     g_cfg.audienceOn = num("audience", "enabled", 0);
     g_cfg.cupOn = num("cup_final", "enabled", 0);
-    g_cfg.scenes[0] = num("cup_final", "entrance", 0);
-    g_cfg.scenes[1] = num("cup_final", "after", 0);
+    char set[64];
+    GetPrivateProfileStringA("cup_final", "entrance", "", set, sizeof set, g_ini);
+    g_cfg.scenes[0] = findSet(0, set);
+    GetPrivateProfileStringA("cup_final", "after", "", set, sizeof set, g_ini);
+    g_cfg.scenes[1] = findSet(1, set);
     g_cfg.trace = num("debug", "trace", 0);
     g_cfg.watch = num("debug", "watch", 0);
     GetPrivateProfileStringA("debug", "do", "", g_cfg.todo, sizeof g_cfg.todo, g_ini);
@@ -77,9 +198,9 @@ static void loadConfig() {
         GetPrivateProfileStringA("debug", keys[i], "0", v, sizeof v, g_ini);
         g_cfg.cam[i] = (float)atof(v);
     }
-    logf("config: far=%d/%d coach=%d assign=%d onepad=%d audience=%d cup=%d/%d/%d trace=%d", g_cfg.farOn,
-         (int)g_cfg.farMin, g_cfg.coachOn, g_cfg.assignPads, g_cfg.onePad, g_cfg.audienceOn,
-         g_cfg.cupOn, g_cfg.scenes[0], g_cfg.scenes[1], g_cfg.trace);
+    logf("config: far=%d/%d coach=%d assign=%d onepad=%d audience=%d scenes=%d (%s; %s) trace=%d", g_cfg.farOn,
+         (int)g_cfg.farMin, g_cfg.coachOn, g_cfg.assignPads, g_cfg.onePad, g_cfg.audienceOn, g_cfg.cupOn,
+         kEntrances[g_cfg.scenes[0]].name, kEndings[g_cfg.scenes[1]].name, g_cfg.trace);
 }
 
 static DWORD WINAPI watchConfig(void*) {
@@ -317,7 +438,7 @@ static void* __cdecl audience(u8* out, AudienceIn* in) {
     return r;
 }
 
-// ---------------------------------------------------------------- cup final scenes
+// ---------------------------------------------------------------- chosen scenes
 static u8* sceneState() { return ((u8 * (__cdecl*)())0x41091d1)(); }
 
 // The cup, its group and its stage as the scene code reads them, replaced for the life of this object
@@ -325,8 +446,9 @@ struct CupSwap {
     u8 *s, stage;
     u32 id, group;
     int cup;
-    CupSwap(u8* state, int c) : s(state), stage(s[0x2c11]), id(*(u32*)(s + 0x2c08)), group(*(u32*)(s + 0x2c0c)), cup(c) {
-        if (cup) set(cup, ((u32(__cdecl*)(u32))0x4063cd6)(cup), 4);  // 4: the final
+    CupSwap(u8* state, const SceneSet* pick)
+        : s(state), stage(s[0x2c11]), id(*(u32*)(s + 0x2c08)), group(*(u32*)(s + 0x2c0c)), cup(pick ? pick->cup : 0) {
+        if (cup) set(cup, ((u32(__cdecl*)(u32))0x4063cd6)(cup), pick->final ? 4 : 1);  // the stage
     }
     ~CupSwap() {
         if (cup) set(id, group, stage);
@@ -341,7 +463,6 @@ struct CupSwap {
 // The game shows a made-up trophy for the South American cups. It also has cuts and scenes with the real
 // Copa Libertadores: the cuts come second in the conditions, the scenes are in no ending's list. A scene
 // is a pair (first cut, number of cuts), so its pair is given to the scene that is listed.
-enum { Libertadores = 25 };
 static u8* g_endTable;       // the table with the endings, read once at start
 static bool g_realTrophy;    // its pairs are exchanged now
 static void(__fastcall* o_readScenes)(u8*, int);
@@ -368,31 +489,46 @@ static void realTrophy(bool want) {
 
 typedef void(__fastcall* Selector)(u8*, int);
 static Selector o_selA, o_selB;
-static int g_sceneCup;  // the cup of the scenes being shown, 0 = the match's own
+static const SceneSet* g_picked;  // the set of the scenes being shown, 0 = the match's own
+static u32 g_winner = 2;          // 0 home, 1 away: whose player retires in a chosen ending
+static const SceneSet* picked(int row) {
+    return g_cfg.cupOn && g_cfg.scenes[row] ? &kSets[row].set[g_cfg.scenes[row]] : 0;
+}
+static bool hasShootoutEnd(u32 event) { return event <= 0x70019 || event == RunnerUp || event == ThirdPlace; }
 static void select(const char* name, Selector orig, u8* self, int edx) {
-    u32 before = **(u32**)(self + 4), part = before >> 16;
-    g_sceneCup = !g_cfg.cupOn ? 0 : part == 1 ? g_cfg.scenes[0] : part == 7 ? g_cfg.scenes[1] : 0;
-    CupSwap swap(sceneState(), g_sceneCup);
-    if (part == 7) realTrophy(g_sceneCup == Libertadores);
+    u32& event = **(u32**)(self + 4);
+    u32 before = event, part = before >> 16;
+    g_picked = part == 1 ? picked(0) : part == 7 ? picked(1) : 0;
+    CupSwap swap(sceneState(), g_picked);
+    if (part == 7) realTrophy(swap.cup == Libertadores);
+    // Retirement: the selector takes a random starter of the team at +0x2c24, the user's; here the winners'.
+    u32& side = *(u32*)(swap.s + 0x2c24);
+    u32 user = side;
+    if (g_picked && before == RetireMaster && g_winner < 2) side = g_winner;
     orig(self, edx);
-    u32 after = **(u32**)(self + 4);
+    side = user;
+    if (g_picked && part == 1 && *name == 'B' && before <= 0x10001 && event != 0x10033) event = g_picked->event;  // 10033: none
+    // Only as RetireMaster does the selector choose a player: RetireLegend wants the one of a career.
+    if (g_picked && part == 7 && (before <= 0x70002 || before == RetireMaster))
+        event = g_picked->event + (before == 0x70002 && hasShootoutEnd(g_picked->event));
+    u32 after = event;
     if (after >> 16 == 3) goalScene();
     if (g_cfg.trace || before != after)
         logf("scene %s: %05x -> %05x (cup %u/%u raw %x%s)", name, before, after, swap.id, swap.group,
-             *(u32*)(swap.s + 0x44), swap.cup ? ", swapped" : "");
+             *(u32*)(swap.s + 0x44), g_picked ? ", chosen" : "");
 }
 // A scene holds one cut per cup, with that cup's trophy, flags and boards. This lists the conditions
 // that are true now, and the cut is picked with them; it reads the cup again, after select().
 static void(__thiscall* o_conditions)(u8*, u32*, u32, u32, u32);
 static void __fastcall conditions(u8* s, int, u32* out, u32 kind, u32 a, u32 b) {
-    CupSwap swap(s, g_sceneCup);
+    CupSwap swap(s, g_picked);
     o_conditions(s, out, kind, a, b);
-    if (g_sceneCup == Libertadores && out[1] - out[0] >= 8 && *(u32*)out[0] == 0x212) {
+    if (swap.cup == Libertadores && out[1] - out[0] >= 8 && *(u32*)out[0] == 0x212) {
         ((u32*)out[0])[0] = 0x20d;  // the real one first, the made-up one where there is no other
         ((u32*)out[0])[1] = 0x212;
     }
     if (g_cfg.trace && (kind & 0xff00) == 0x200)
-        logf("scene cut: cup %d, condition %x", g_sceneCup, out[0] == out[1] ? 0 : *(u32*)out[0]);
+        logf("scene cut: cup %d, condition %x", swap.cup, out[0] == out[1] ? 0 : *(u32*)out[0]);
 }
 static void __fastcall selA(u8* self, int edx) { select("A", o_selA, self, edx); }
 static void __fastcall selB(u8* self, int edx) { select("B", o_selB, self, edx); }
@@ -414,10 +550,14 @@ static u32 __fastcall endScene(u8* self, int edx, u32 a, u32 shootout) {
     u32 result = *(u32*)(self + 0xcec);  // 0 home won, 1 away won, 2 level; set before the full-time call
     u32 winner = shootout & 0xff ? g_plainEnd - 0x70023 : result;
     bool won = winner < 2;
+    g_winner = winner;
     u32 give = r;
-    if (!r && won && g_cfg.cupOn && g_cfg.scenes[1] > 0) {
-        give = 0x70001 + ((shootout & 0xff) != 0);
-        *(u32*)(self + 0xce8) = winner;  // the game's own guess here depends on who holds a pad
+    const SceneSet* pick = picked(1);
+    if (!r && won && pick) {
+        bool retire = pick->event == RetireLegend || pick->event == RetireMaster;
+        give = retire ? RetireMaster : 0x70001 + ((shootout & 0xff) != 0);
+        // The team the scenes are about; the game's own guess here depends on who holds a pad.
+        *(u32*)(self + 0xce8) = winner ^ (pick->event == RunnerUp || pick->event == Relegation);
         *(u32*)(self + 0xcf0 + winner * 4) |= 1;  // as the game marks a trophy shown
     }
     logf("end scene: shootout %u result %u winner %u, game says %05x, using %05x", shootout & 0xff, result,
@@ -438,16 +578,10 @@ static void __fastcall setRaw(u8* s, int edx, u32 raw) {
 
 // ---------------------------------------------------------------- the choice in General Settings
 static const struct {
-    const char* name;
-    int cup;  // ids that the game's scene selectors know; their final is used
-} kSets[] = {{"Normal", 0},       {"Champions League", 13},  {"Europa League", 20},
-             {"Super Cup", 21},   {"Copa Libertadores", Libertadores}, {"AFC Champions League", 33}};
-static const struct {
     const char *key, *label, *help;
     u32 icon;  // slot in the page's own icon table
-} kRows[] = {{"entrance", "Cutscenes : Entrance", "Choose which competition's final the entrance scenes come from.", 4},
-             {"after", "Cutscenes : Full Time",
-              "Choose which competition's final the scenes after a win come from, with its trophy.", 0}};
+} kRows[] = {{"entrance", "Cutscenes : Entrance", "Choose which competition's entrance scenes to play.", 4},
+             {"after", "Cutscenes : Full Time", "Choose which scenes to play when a team wins.", 0}};
 enum { kStockRows = 10, kLayoutPacked = 22141 };
 
 struct Str {  // the game's std::string
@@ -509,15 +643,11 @@ static void addRow(u8* page, int i) {
     (*(void(__thiscall***)(u8*, u32, int))item)[0x12](item, ((u32*)0x24c6f90)[kRows[i].icon], 1);
     u8* sel = part(item, 0x24c6f60);
     if (!sel) return;
-    int at = 0, n = 0;
-    for (auto& set : kSets) {
-        ((void(__thiscall*)(u8*, const char*))0x33d6fa0)(sel, set.name);
-        if (set.cup == g_cfg.scenes[i]) at = n;
-        n++;
-    }
-    ((void(__thiscall*)(u8*, int))0x33d6cc5)(sel, at);
+    for (int n = 0; n < kSets[i].count; n++)
+        ((void(__thiscall*)(u8*, const char*))0x33d6fa0)(sel, kSets[i].set[n].name);
+    g_shown[i] = g_cfg.scenes[i];
+    ((void(__thiscall*)(u8*, int))0x33d6cc5)(sel, g_shown[i]);
     g_selector[i] = sel;
-    g_shown[i] = at;
 }
 
 static void(__fastcall* o_buildPage)(u8*, int);
@@ -552,13 +682,10 @@ static void __fastcall applyPage(u8* page, int edx) {
     for (int i = 0; i < 2; i++) {
         if (!g_selector[i]) continue;
         u32 at = *(u32*)(g_selector[i] + 0x90);
-        if ((int)at == g_shown[i] || at >= sizeof kSets / sizeof *kSets) continue;
-        char v[12];
-        snprintf(v, sizeof v, "%d", kSets[at].cup);
-        g_cfg.scenes[i] = kSets[at].cup;
-        g_shown[i] = at;
-        WritePrivateProfileStringA("cup_final", kRows[i].key, v, g_ini);
-        logf("general settings: %s scenes: %s", kRows[i].key, kSets[at].name);
+        if ((int)at == g_shown[i] || at >= (u32)kSets[i].count) continue;
+        g_cfg.scenes[i] = g_shown[i] = at;
+        WritePrivateProfileStringA("cup_final", kRows[i].key, kSets[i].set[at].name, g_ini);
+        logf("general settings: %s scenes: %s", kRows[i].key, kSets[i].set[at].name);
     }
 }
 
